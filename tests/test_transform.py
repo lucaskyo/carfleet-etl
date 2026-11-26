@@ -1,0 +1,79 @@
+from datetime import datetime
+
+import pytest
+
+from frota_etl.transform import (
+    chave_nome,
+    converter_km,
+    gerar_id_origem,
+    normalizar_nome,
+    normalizar_placa,
+    parse_data,
+    separar_veiculo,
+    transformar_linha,
+    validar_placa,
+)
+
+
+def test_normaliza_nome_com_preposicoes():
+    assert normalizar_nome("  maria   DA silva e souza ") == "Maria da Silva e Souza"
+    assert chave_nome("João da Silva") == "joao da silva"
+
+
+@pytest.mark.parametrize("placa", ["ABC1234", "ABC1D23", "abc-1d23", "ABC 1234"])
+def test_placas_validas(placa):
+    assert validar_placa(placa)
+    assert normalizar_placa(placa) in {"ABC1234", "ABC1D23"}
+
+
+@pytest.mark.parametrize("placa", ["AB12345", "ABCD123", "ABC12", "AB-12-34"])
+def test_placas_invalidas(placa):
+    assert not validar_placa(placa)
+
+
+def test_converte_km():
+    assert converter_km("12.345") == 12345
+    assert converter_km("0") == 0
+    with pytest.raises(ValueError):
+        converter_km("12,5")
+
+
+def test_parse_data():
+    assert parse_data("16/11/2026 12:04:36") == datetime(2026, 11, 16, 12, 4, 36)
+
+
+def test_id_origem():
+    assert gerar_id_origem("16/11/2026 12:00:00", "abc-1d23") == "16/11/2026 12:00:00|ABC1D23"
+
+
+def test_separa_modelo_e_placa_do_carro():
+    assert separar_veiculo("Polo TLH-4H18") == ("Polo", "TLH4H18")
+    assert separar_veiculo("Onix TLH4H18") == ("Onix", "TLH4H18")
+
+
+def test_transforma_coluna_carro_sem_campos_separados():
+    colunas = {
+        "timestamp": "Carimbo de data/hora",
+        "responsavel": "Nome do responsável",
+        "setor": "Setor",
+        "cidade": "Cidade",
+        "km": "Quilometragem",
+        "carro": "Carro",
+        "modelo": "Modelo do veículo",
+        "placa": "Placa",
+    }
+    registro = transformar_linha(
+        {
+            "Carimbo de data/hora": "16/11/2026 12:04:36",
+            "Nome do responsável": "paulo",
+            "Setor": "",
+            "Cidade": "itapetininga",
+            "Quilometragem": "123",
+            "Carro": "Polo TLH-4H18",
+        },
+        colunas,
+    )
+    assert registro.valido
+    assert registro.placa == "TLH4H18"
+    assert registro.modelo == "Polo"
+    assert registro.responsavel == "Paulo"

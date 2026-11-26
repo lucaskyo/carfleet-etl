@@ -1,0 +1,5 @@
+gspread
+pandas
+python-dotenv
+pytest
+openpyxl

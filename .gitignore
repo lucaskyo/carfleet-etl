@@ -1,0 +1,9 @@
+credenciais.json
+.env
+dados/
+logs/
+backups/
+output/
+__pycache__/
+.pytest_cache/
+.venv/
