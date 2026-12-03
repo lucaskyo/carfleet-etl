@@ -111,7 +111,7 @@ A tabela `controle_carga` guarda, por planilha/aba, o número da última linha p
 
 `MARGEM_LINHAS` faz com que linhas anteriores à marca também sejam relidas. Por exemplo, com marca na linha 100 e margem 50, a próxima consulta começa na linha 50 e segue até a última linha preenchida da coluna A. IDs já registrados em aceitos ou rejeitados são removidos do lote incremental, evitando reprocessar linhas repetidas pela margem.
 
-O programa recorre à leitura completa se ainda não houver marca, se a planilha tiver menos linhas do que a marca ou se o carimbo da linha marcada tiver mudado. A comparação do carimbo verifica a linha guardada; a margem cobre alterações recentes dentro do trecho relido. `--completo` ignora a marca e consulta todas as respostas. As chamadas à API são repetidas até três vezes após falhas, com esperas de 2, 4 e 8 segundos.
+O programa recorre à leitura completa se ainda não houver marca, se a planilha tiver menos linhas do que a marca ou se o carimbo da linha marcada tiver mudado. A comparação do carimbo verifica a linha guardada; a margem cobre alterações recentes dentro do trecho relido. `--completo` ignora a marca e consulta todas as respostas. Falhas transitórias da API são repetidas até três vezes, com esperas de 2, 4 e 8 segundos; erros permanentes, como autenticação inválida, falham sem novas tentativas.
 
 Registros, rejeições e nova marca d'água são gravados em uma única transação. Se a carga falhar, o rollback preserva a marca anterior para que o intervalo possa ser tentado novamente. A inicialização, o backup e a importação da relação Excel acontecem antes dessa transação.
 
@@ -122,8 +122,8 @@ Registros, rejeições e nova marca d'água são gravados em uma única transaç
 - Placas são normalizadas para maiúsculas e sem hífen/espaços.
 - O KM deve ser um inteiro não negativo. Pontos são removidos como separadores de milhar (`12.345` resulta em `12345`); valores decimais não são suportados.
 - Responsável, setor e cidade têm espaços normalizados; nomes e cidades recebem capitalização padronizada.
-- Para cada veículo, as respostas novas são avaliadas em ordem de data/hora. A referência inicial é o registro aceito mais recente no banco até a primeira resposta nova. O primeiro KM sem histórico estabelece a referência. KM inferior à referência ou aumento acima de `LIMITE_SALTO_KM` é rejeitado. Rejeições não avançam a referência; aceitos passam a ser a próxima.
-- O identificador idempotente (`id_origem`) combina o carimbo original e a placa normalizada.
+- Para cada veículo, as respostas novas são avaliadas em ordem de data/hora. A referência inicial é o registro aceito mais recente no banco até a primeira resposta nova. O primeiro KM sem histórico estabelece a referência. KM inferior à referência ou aumento acima de `LIMITE_SALTO_KM` é rejeitado. Rejeições não avançam a referência; aceitos passam a ser a próxima. Ao carregar uma resposta retroativa, os registros posteriores do veículo são recalculados; rejeições anteriores por inconsistência de KM podem voltar a aceitos, mas rejeições por outros motivos não mudam.
+- O identificador idempotente (`id_origem`) é um hash determinístico da resposta completa; bancos existentes continuam reconhecendo linhas já processadas com o identificador anterior.
 
 Respostas rejeitadas são mantidas em `registros_rejeitados` com os valores recebidos (após normalização de espaços) e o motivo. No modo completo, rejeições guardadas que passem a ser válidas são inseridas como aceitos e removidas da tabela de rejeições. `--completo` é, portanto, a opção para reavaliar rejeições; a execução incremental não as reconsidera.
 
@@ -153,7 +153,7 @@ Se `EXCEL_RELACAO` estiver configurado, a primeira aba do arquivo é importada a
 
 `--exportar-excel` requer um `EXCEL_DESTINO` existente. O programa usa a primeira aba, procura o cabeçalho nas primeiras 20 linhas e exige as colunas Data, Placa, Modelo, Responsável, Setor, KM (ou KM Atual) e Cidade (ou Cidades). Os cabeçalhos são identificados sem distinção entre maiúsculas/minúsculas ou acentos; Responsável é reconhecido quando o cabeçalho contém `respons`. Registros inválidos não são exportados.
 
-Os novos valores são escritos nas colunas correspondentes, sem alterar colunas não mapeadas, como Descrição. O formato da data é copiado de uma célula que já tenha um formato Excel de data; valores existentes guardados como texto não são usados como referência. Se não houver um formato de data aplicável, é usado `dd/mm/yyyy`. A exportação evita duplicatas pela combinação de data, placa, KM e responsável. O banco é confirmado antes de a planilha ser guardada, portanto uma falha na exportação não desfaz a carga já concluída no SQLite.
+Os novos valores são escritos nas colunas correspondentes, sem alterar colunas não mapeadas, como Descrição. O formato da data é copiado de uma célula que já tenha um formato Excel de data; valores existentes guardados como texto não são usados como referência. Se não houver um formato de data aplicável, é usado `dd/mm/yyyy`. A exportação evita duplicatas pela combinação de data, placa, KM e responsável; datas existentes como texto nos formatos `DD/MM/AAAA` e `AAAA-MM-DD` também são comparadas corretamente. O banco é confirmado antes de a planilha ser guardada, portanto uma falha na exportação não desfaz a carga já concluída no SQLite.
 
 ## Logs, backups e testes
 

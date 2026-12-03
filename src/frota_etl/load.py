@@ -55,6 +55,7 @@ def carregar(
     registros: list[RegistroTransformado],
     auto_cadastrar_veiculo: bool,
     marca_dagua: tuple[str, int, str] | None = None,
+    ids_reavaliados: set[str] | None = None,
 ) -> dict[str, object]:
     """Carrega tudo em uma transação para evitar cargas parciais."""
     resumo: dict[str, object] = {
@@ -62,6 +63,7 @@ def carregar(
         "motoristas_novos": 0, "rejeitados": Counter(),
     }
     setores_motoristas: dict[str, str | None] = {}
+    ids_reavaliados = ids_reavaliados or set()
     try:
         for item in registros:
             if not item.valido:
@@ -139,7 +141,10 @@ def carregar(
                 (item.id_origem, id_veiculo, id_motorista, item.km,
                  item.data_hora, item.cidade, item.setor),
             )
-            resumo["inseridos" if cursor.rowcount else "ignorados"] += 1
+            if cursor.rowcount:
+                resumo["inseridos"] += 1
+            elif item.id_origem not in ids_reavaliados:
+                resumo["ignorados"] += 1
             conexao.execute(
                 "UPDATE registros SET rejeitado = 0 WHERE id_origem = ?",
                 (item.id_origem,),

@@ -42,8 +42,15 @@ def test_parse_data():
     assert parse_data("16/11/2026 12:04:36") == datetime(2026, 11, 16, 12, 4, 36)
 
 
-def test_id_origem():
-    assert gerar_id_origem("16/11/2026 12:00:00", "abc-1d23") == "16/11/2026 12:00:00|ABC1D23"
+def test_id_origem_hashes_the_complete_response_deterministically():
+    resposta = {
+        "timestamp": "16/11/2026 12:00:00",
+        "placa": "ABC1D23",
+        "km": "100",
+    }
+
+    assert gerar_id_origem(resposta) == gerar_id_origem(dict(reversed(list(resposta.items()))))
+    assert gerar_id_origem(resposta) != gerar_id_origem({**resposta, "km": "101"})
 
 
 def test_separa_modelo_e_placa_do_carro():

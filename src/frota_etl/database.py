@@ -6,10 +6,16 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
+from .settings import COLUNAS
 from .transform import (
+    MOTIVOS_REJEICAO_KM,
     RegistroTransformado,
     chave_nome,
+    converter_km,
+    gerar_id_origem_legado,
+    normalizar_nome,
     normalizar_placa,
+    normalizar_texto,
     transformar_linha,
 )
 
@@ -276,6 +282,114 @@ def buscar_referencias_km(
     return referencias
 
 
+def buscar_historico_posterior_km(
+    conexao: sqlite3.Connection,
+    registros: list[RegistroTransformado],
+) -> tuple[dict[str, tuple[int, str]], list[RegistroTransformado]]:
+    """Busca leituras posteriores e rejeições de KM dos veículos afetados."""
+    primeiras_datas: dict[str, str] = {}
+    for registro in registros:
+        if (
+            registro.data_hora
+            and (registro.valido or registro.motivo in MOTIVOS_REJEICAO_KM)
+        ):
+            data_atual = primeiras_datas.get(registro.placa)
+            if data_atual is None or registro.data_hora < data_atual:
+                primeiras_datas[registro.placa] = registro.data_hora
+
+    referencias: dict[str, tuple[int, str]] = {}
+    historico: list[RegistroTransformado] = []
+    ids_vistos: set[str] = set()
+    for placa, primeira_data in primeiras_datas.items():
+        veiculo = conexao.execute(
+            "SELECT id_veiculo FROM veiculos WHERE placa = ?", (placa,)
+        ).fetchone()
+        if veiculo is None:
+            continue
+        id_veiculo = veiculo[0]
+        anterior = conexao.execute(
+            """SELECT r.km, r.data_hora FROM registros AS r
+            WHERE r.id_veiculo = ? AND r.data_hora < ? AND r.rejeitado = 0
+            AND NOT EXISTS (
+                SELECT 1 FROM registros_rejeitados AS rejeitado
+                WHERE rejeitado.id_origem = r.id_origem
+            )
+            ORDER BY r.data_hora DESC, r.id_registro DESC LIMIT 1""",
+            (id_veiculo, primeira_data),
+        ).fetchone()
+        if anterior:
+            referencias[placa] = (anterior[0], anterior[1])
+
+        linhas = conexao.execute(
+            """SELECT r.id_origem, r.data_hora, v.placa, v.modelo, m.nome,
+            r.setor, r.cidade, r.km
+            FROM registros AS r
+            JOIN veiculos AS v ON v.id_veiculo = r.id_veiculo
+            JOIN motoristas AS m ON m.id_motorista = r.id_motorista
+            WHERE r.id_veiculo = ? AND r.data_hora >= ? AND r.rejeitado = 0
+            AND NOT EXISTS (
+                SELECT 1 FROM registros_rejeitados AS rejeitado
+                WHERE rejeitado.id_origem = r.id_origem
+            )
+            ORDER BY r.data_hora, r.id_registro""",
+            (id_veiculo, primeira_data),
+        )
+        for id_origem, data_hora, placa_atual, modelo, responsavel, setor, cidade, km in linhas:
+            data_original = datetime.strptime(
+                data_hora, "%Y-%m-%d %H:%M:%S"
+            ).strftime("%d/%m/%Y %H:%M:%S")
+            historico.append(
+                RegistroTransformado(
+                    id_origem=id_origem,
+                    data_hora_original=data_original,
+                    placa_original=placa_atual,
+                    responsavel_original=responsavel,
+                    setor_original=setor or "",
+                    cidade_original=cidade or "",
+                    km_original=str(km),
+                    modelo_original=modelo or "",
+                    data_hora=data_hora,
+                    placa=placa_atual,
+                    responsavel=responsavel,
+                    setor=setor or "",
+                    cidade=cidade or "",
+                    modelo=modelo or "",
+                    km=km,
+                )
+            )
+            ids_vistos.add(id_origem)
+
+        motivos = tuple(MOTIVOS_REJEICAO_KM)
+        rejeitados = conexao.execute(
+            """SELECT id_origem, data_hora_original, placa, responsavel, setor,
+            cidade, km, modelo FROM registros_rejeitados
+            WHERE UPPER(REPLACE(REPLACE(placa, '-', ''), ' ', '')) = ?
+            AND motivo IN (?, ?)""",
+            (placa, *motivos),
+        )
+        for id_origem, data_hora, placa_atual, responsavel, setor, cidade, km, modelo in rejeitados:
+            resposta = {
+                COLUNAS["timestamp"]: data_hora,
+                COLUNAS["responsavel"]: responsavel,
+                COLUNAS["setor"]: setor,
+                COLUNAS["cidade"]: cidade,
+                COLUNAS["km"]: km,
+                COLUNAS["modelo"]: modelo,
+                COLUNAS["placa"]: placa_atual,
+            }
+            registro = transformar_linha(resposta, COLUNAS)
+            if (
+                id_origem not in ids_vistos
+                and registro.valido
+                and registro.data_hora
+                and registro.data_hora >= primeira_data
+            ):
+                registro.id_origem = id_origem
+                historico.append(registro)
+                ids_vistos.add(id_origem)
+    return referencias, historico
+
+
 def buscar_ids_existentes(
     conexao: sqlite3.Connection,
     ids_origem: set[str],
@@ -298,6 +412,100 @@ def buscar_ids_existentes(
                 lote,
             )
             existentes.update(linha[0] for linha in linhas)
+    return existentes
+
+
+def _assinatura_legada(
+    data_hora: object,
+    placa: object,
+    responsavel: object,
+    cidade: object,
+    km: object,
+) -> tuple[object, ...]:
+    texto_data = normalizar_texto(data_hora)
+    for formato in ("%d/%m/%Y %H:%M:%S", "%Y-%m-%d %H:%M:%S"):
+        try:
+            texto_data = datetime.strptime(texto_data, formato).strftime(
+                "%Y-%m-%d %H:%M:%S"
+            )
+            break
+        except ValueError:
+            pass
+    try:
+        quilometragem: object = converter_km(km)
+    except ValueError:
+        quilometragem = normalizar_texto(km)
+    return (
+        texto_data,
+        normalizar_placa(placa),
+        normalizar_nome(responsavel),
+        normalizar_nome(cidade),
+        quilometragem,
+    )
+
+
+def buscar_ids_legados_existentes(
+    conexao: sqlite3.Connection,
+    registros: list[RegistroTransformado],
+    incluir_rejeitados: bool = False,
+) -> set[str]:
+    """Reconhece registros já gravados com o identificador anterior."""
+    por_id: dict[str, list[RegistroTransformado]] = {}
+    for registro in registros:
+        legado = gerar_id_origem_legado(
+            registro.data_hora_original, registro.placa_original
+        )
+        por_id.setdefault(legado, []).append(registro)
+    existentes: set[str] = set()
+    ids = sorted(por_id)
+    for inicio in range(0, len(ids), 900):
+        lote = ids[inicio:inicio + 900]
+        placeholders = ",".join("?" for _ in lote)
+        linhas = conexao.execute(
+            f"""SELECT r.id_origem, r.data_hora, v.placa, m.nome, r.cidade,
+            r.km, r.setor, v.modelo
+            FROM registros AS r
+            JOIN veiculos AS v ON v.id_veiculo = r.id_veiculo
+            JOIN motoristas AS m ON m.id_motorista = r.id_motorista
+            WHERE r.id_origem IN ({placeholders})""",
+            lote,
+        )
+        armazenados = list(linhas)
+        if incluir_rejeitados:
+            linhas = conexao.execute(
+                f"""SELECT id_origem, data_hora_original, placa, responsavel,
+                cidade, km, setor, modelo FROM registros_rejeitados
+                WHERE id_origem IN ({placeholders})""",
+                lote,
+            )
+            armazenados.extend(linhas)
+        for (
+            id_origem, data_hora, placa, responsavel, cidade, km, setor, modelo
+        ) in armazenados:
+            assinatura = _assinatura_legada(
+                data_hora, placa, responsavel, cidade, km
+            )
+            for registro in por_id[id_origem]:
+                setor_compativel = (
+                    not setor
+                    or not registro.setor_original
+                    or normalizar_nome(setor)
+                    == normalizar_nome(registro.setor_original)
+                )
+                modelo_compativel = (
+                    not modelo
+                    or not registro.modelo_original
+                    or normalizar_texto(modelo).casefold()
+                    == normalizar_texto(registro.modelo_original).casefold()
+                )
+                if assinatura == _assinatura_legada(
+                    registro.data_hora_original,
+                    registro.placa_original,
+                    registro.responsavel_original,
+                    registro.cidade_original,
+                    registro.km_original,
+                ) and setor_compativel and modelo_compativel:
+                    existentes.add(registro.id_origem)
     return existentes
 
 

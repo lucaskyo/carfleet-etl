@@ -6,9 +6,11 @@ import sqlite3
 import unicodedata
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
-from datetime import datetime
+from datetime import date, datetime
 from .database import (
     buscar_ids_existentes,
+    buscar_ids_legados_existentes,
+    buscar_historico_posterior_km,
     buscar_referencias_km,
     completar_setores,
     conectar,
@@ -22,7 +24,12 @@ from .database import (
 from .extract import extrair_planilha
 from .load import carregar
 from .settings import COLUNAS, ler_config
-from .transform import RegistroTransformado, transformar_linha, validar_consistencia
+from .transform import (
+    MOTIVOS_REJEICAO_KM,
+    RegistroTransformado,
+    transformar_linha,
+    validar_consistencia,
+)
 
 
 def _normalizar_cabecalho(valor: object) -> str:
@@ -31,6 +38,23 @@ def _normalizar_cabecalho(valor: object) -> str:
         caractere for caractere in texto
         if unicodedata.category(caractere) != "Mn"
     )
+
+
+def _normalizar_data_excel(valor: object) -> str:
+    if isinstance(valor, (date, datetime)):
+        return valor.strftime("%Y-%m-%d")
+    texto = str(valor or "").strip()
+    for formato in (
+        "%Y-%m-%d",
+        "%d/%m/%Y",
+        "%Y-%m-%d %H:%M:%S",
+        "%d/%m/%Y %H:%M:%S",
+    ):
+        try:
+            return datetime.strptime(texto, formato).strftime("%Y-%m-%d")
+        except ValueError:
+            pass
+    return texto
 
 
 def configurar_logging() -> None:
@@ -116,10 +140,8 @@ def exportar(destino: str, registros: list[RegistroTransformado]) -> Path:
     existentes = set()
     for linha in range(linha_cabecalho + 1, aba.max_row + 1):
         valor_data = aba.cell(linha, mapa["data"]).value if mapa["data"] else None
-        if isinstance(valor_data, datetime):
-            valor_data = valor_data.strftime("%Y-%m-%d")
         valores_linha = (
-            str(valor_data or "").strip(),
+            _normalizar_data_excel(valor_data),
             str(aba.cell(linha, mapa["placa"]).value or "").strip(),
             str(aba.cell(linha, mapa["km"]).value or "").strip(),
             str(aba.cell(linha, mapa["responsavel"]).value or "").strip(),
@@ -214,11 +236,17 @@ def executar(
         if conexao is not None and registros:
             ids_lidos = {registro.id_origem for registro in registros}
             aceitos = buscar_ids_existentes(conexao, ids_lidos)
+            aceitos.update(buscar_ids_legados_existentes(conexao, registros))
             ja_existentes = sum(
                 registro.id_origem in aceitos for registro in registros
             )
             processados = buscar_ids_existentes(
                 conexao, ids_lidos, incluir_rejeitados=True
+            )
+            processados.update(
+                buscar_ids_legados_existentes(
+                    conexao, registros, incluir_rejeitados=True
+                )
             )
             registros = [
                 registro
@@ -252,6 +280,32 @@ def executar(
             if {"registros", "veiculos"} <= tabelas:
                 referencias = buscar_referencias_km(conexao, registros)
         validar_consistencia(registros, config.limite_salto_km, referencias)
+        registros_novos = list(registros)
+        historicos = []
+        if conexao is not None and registros:
+            referencias_historicas, historicos = buscar_historico_posterior_km(
+                conexao, registros
+            )
+            ids_no_lote = {registro.id_origem for registro in registros}
+            historicos = [
+                registro
+                for registro in historicos
+                if registro.id_origem not in ids_no_lote
+            ]
+            if historicos:
+                placas_afetadas = {registro.placa for registro in historicos}
+                cadeia = [
+                    registro
+                    for registro in registros
+                    if registro.placa in placas_afetadas
+                ] + historicos
+                for registro in cadeia:
+                    if registro.motivo in MOTIVOS_REJEICAO_KM:
+                        registro.motivo = None
+                validar_consistencia(
+                    cadeia, config.limite_salto_km, referencias_historicas
+                )
+                registros.extend(historicos)
 
         modo = "completo" if completo else "incremental"
         intervalo = (
@@ -270,12 +324,12 @@ def executar(
         )
 
         if dry_run:
-            rejeitados = [item for item in registros if not item.valido]
+            rejeitados = [item for item in registros_novos if not item.valido]
             log.info(
                 "Dry-run: lidos=%d, já existentes=%d, válidos=%d, rejeitados=%d",
                 len(resultado.dados),
                 ja_existentes,
-                len(registros) - len(rejeitados),
+                len(registros_novos) - len(rejeitados),
                 len(rejeitados),
             )
             return 0
@@ -303,6 +357,7 @@ def executar(
                 resultado.total_linhas,
                 resultado.ultimo_carimbo,
             ) if resultado.total_linhas else None,
+            ids_reavaliados={registro.id_origem for registro in historicos},
         )
         if exportar_excel:
             destino = exportar(

@@ -2,6 +2,9 @@ import re
 
 import pandas as pd
 import pytest
+from google.auth.exceptions import RefreshError, TransportError
+from gspread.exceptions import APIError
+from requests import Response
 
 from frota_etl.extract import (
     _chamar_api,
@@ -140,7 +143,7 @@ def test_api_call_retries_with_expected_backoff(monkeypatch):
     def falha_uma_vez():
         chamadas.append(True)
         if len(chamadas) == 1:
-            raise OSError("transient")
+            raise TransportError("transient")
         return "ok"
 
     assert _chamar_api(falha_uma_vez) == "ok"
@@ -153,9 +156,43 @@ def test_api_call_uses_all_three_backoff_delays(monkeypatch):
     monkeypatch.setattr("frota_etl.extract.time.sleep", esperas.append)
 
     def falha():
-        raise OSError("persistent")
+        raise TransportError("persistent")
 
-    with pytest.raises(OSError, match="persistent"):
+    with pytest.raises(TransportError, match="persistent"):
         _chamar_api(falha)
 
     assert esperas == [2, 4, 8]
+
+
+def test_api_call_retries_server_errors_but_not_bad_requests(monkeypatch):
+    esperas = []
+    monkeypatch.setattr("frota_etl.extract.time.sleep", esperas.append)
+    chamadas = []
+
+    def erro_api(codigo):
+        resposta = Response()
+        resposta.status_code = codigo
+        resposta._content = (
+            f'{{"error":{{"code":{codigo},"message":"erro","status":"ERROR"}}}}'
+        ).encode()
+        return APIError(resposta)
+
+    def falha_temporaria():
+        chamadas.append(True)
+        if len(chamadas) == 1:
+            raise erro_api(503)
+        return "ok"
+
+    assert _chamar_api(falha_temporaria) == "ok"
+    assert esperas == [2]
+
+    esperas.clear()
+    with pytest.raises(APIError):
+        _chamar_api(lambda: (_ for _ in ()).throw(erro_api(400)))
+    assert esperas == []
+
+    with pytest.raises(RefreshError):
+        _chamar_api(
+            lambda: (_ for _ in ()).throw(RefreshError("bad credentials"))
+        )
+    assert esperas == []

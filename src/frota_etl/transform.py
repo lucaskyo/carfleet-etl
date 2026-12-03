@@ -1,11 +1,16 @@
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+import hashlib
+import json
 import re
 import unicodedata
 from typing import Any
 
 
 PREPOSICOES = {"de", "da", "do", "das", "dos", "e"}
+MOTIVO_KM_MENOR = "km menor que o anterior (verifique também o registro anterior)"
+MOTIVO_SALTO_KM = "salto suspeito de km"
+MOTIVOS_REJEICAO_KM = {MOTIVO_KM_MENOR, MOTIVO_SALTO_KM}
 REGEX_PLACA = re.compile(r"^[A-Z]{3}[0-9][A-Z0-9][0-9]{2}$")
 REGEX_PLACA_EM_TEXTO = re.compile(
     r"[A-Z]{3}[-\s]?[0-9][A-Z0-9][-]?[0-9]{2}",
@@ -78,8 +83,14 @@ def formatar_data(data: datetime) -> str:
     return data.strftime("%Y-%m-%d %H:%M:%S")
 
 
-def gerar_id_origem(timestamp_original: Any, placa: Any) -> str:
-    """Combina campos originais para garantir idempotência."""
+def gerar_id_origem(resposta: dict[str, str]) -> str:
+    """Gera hash determinístico da resposta completa para idempotência."""
+    payload = json.dumps(resposta, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def gerar_id_origem_legado(timestamp_original: Any, placa: Any) -> str:
+    """Recria o identificador anterior para reconhecer registros existentes."""
     return f"{normalizar_texto(timestamp_original)}|{normalizar_placa(placa)}"
 
 
@@ -121,7 +132,7 @@ def transformar_linha(linha: dict[str, Any], colunas: dict[str, str]) -> Registr
         modelo_informado = modelo_informado or modelo_do_carro
 
     resultado = RegistroTransformado(
-        id_origem=gerar_id_origem(original["timestamp"], placa_informada),
+        id_origem=gerar_id_origem(original),
         data_hora_original=original.get("timestamp", ""),
         placa_original=placa_informada,
         responsavel_original=original.get("responsavel", ""),
@@ -182,10 +193,8 @@ def validar_consistencia(
                 continue
             diferenca = registro.km - referencia[0]
             if diferenca < 0:
-                registro.motivo = (
-                    "km menor que o anterior (verifique também o registro anterior)"
-                )
+                registro.motivo = MOTIVO_KM_MENOR
             elif diferenca > limite_salto_km:
-                registro.motivo = "salto suspeito de km"
+                registro.motivo = MOTIVO_SALTO_KM
             else:
                 referencia = (registro.km, registro.data_hora or "")

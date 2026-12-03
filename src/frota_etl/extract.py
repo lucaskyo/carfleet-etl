@@ -8,6 +8,9 @@ from typing import Any, Callable
 
 import gspread
 import pandas as pd
+from google.auth.exceptions import TimeoutError as GoogleTimeoutError
+from google.auth.exceptions import TransportError
+from gspread.exceptions import APIError
 from gspread.utils import rowcol_to_a1
 
 
@@ -48,7 +51,7 @@ def _chamar_api(
             return funcao(*args, **kwargs)
         except Exception as exc:
             erro = exc
-            if tentativa == tentativas:
+            if tentativa == tentativas or not _erro_transitorio(exc):
                 raise
             espera = esperas[min(tentativa, len(esperas) - 1)]
             logging.getLogger(__name__).warning(
@@ -58,6 +61,19 @@ def _chamar_api(
             )
             time.sleep(espera)
     raise RuntimeError("Falha inesperada na chamada à API") from erro
+
+
+def _erro_transitorio(erro: Exception) -> bool:
+    """Identifica falhas de transporte e respostas temporárias da API."""
+    if isinstance(
+        erro,
+        (TransportError, GoogleTimeoutError, TimeoutError, ConnectionError),
+    ):
+        return True
+    if isinstance(erro, APIError):
+        codigo = erro.response.status_code
+        return codigo in {408, 429} or 500 <= codigo < 600
+    return False
 
 
 def extrair_da_aba(
