@@ -1,6 +1,8 @@
+from datetime import datetime
 import sqlite3
 
 import pandas as pd
+from openpyxl import Workbook, load_workbook
 
 from frota_etl import main as app
 from frota_etl.extract import ResultadoExtracao
@@ -49,6 +51,73 @@ def test_dry_run_does_not_create_database_or_backups(tmp_path, monkeypatch):
     assert app.executar(dry_run=True, exportar_excel=False) == 0
     assert not database.exists()
     assert not (tmp_path / "backups").exists()
+
+
+def test_export_flag_exports_accepted_database_rows_when_source_has_no_new_rows(
+    tmp_path, monkeypatch
+):
+    database = tmp_path / "fleet.sqlite"
+    conexao = sqlite3.connect(database)
+    inicializar(conexao)
+    conexao.execute(
+        "INSERT INTO veiculos (placa, modelo) VALUES (?, ?)",
+        ("ABC1D23", "Modelo Teste"),
+    )
+    conexao.execute(
+        "INSERT INTO motoristas (nome, nome_chave, setor) VALUES (?, ?, ?)",
+        ("Pessoa Teste", "pessoa teste", "Setor Teste"),
+    )
+    conexao.execute(
+        """INSERT INTO registros
+        (id_origem, id_veiculo, id_motorista, km, data_hora, cidade, setor)
+        VALUES ('aceito', 1, 1, 123, '2026-01-02 10:00:00', 'Cidade Teste',
+                'Setor Teste')"""
+    )
+    conexao.execute(
+        """INSERT INTO registros_rejeitados
+        (id_origem, data_hora_original, placa, responsavel, km, modelo, motivo)
+        VALUES ('rejeitado', '02/01/2026 10:00:00', 'ABC1D23', 'Pessoa Teste',
+                '456', 'Modelo Teste', 'teste')"""
+    )
+    conexao.commit()
+    conexao.close()
+    arquivo = tmp_path / "controle.xlsx"
+    workbook = Workbook()
+    workbook.active.append(
+        ["Data", "Placa", "Modelo", "Responsável", "Setor", "KM Atual", "Cidades"]
+    )
+    workbook.save(arquivo)
+    config = Config(
+        google_credenciais="unused.json",
+        google_sheet_id="test-sheet",
+        google_aba="",
+        db_path=database,
+        limite_salto_km=3000,
+        auto_cadastrar_veiculo=True,
+        excel_relacao="",
+        excel_destino=str(arquivo),
+        margem_linhas=50,
+    )
+
+    monkeypatch.setattr(app, "configurar_logging", lambda: None)
+    monkeypatch.setattr(app, "ler_config", lambda: config)
+    monkeypatch.setattr(app, "fazer_backup", lambda *_: None)
+    monkeypatch.setattr(app, "extrair_planilha", _empty_source)
+
+    assert app.executar(dry_run=False, exportar_excel=True) == 0
+    assert app.executar(dry_run=False, exportar_excel=True) == 0
+
+    atualizado = load_workbook(arquivo, data_only=True).active
+    assert [atualizado.cell(2, coluna).value for coluna in range(1, 8)] == [
+        datetime(2026, 1, 2, 10, 0),
+        "ABC1D23",
+        "Modelo Teste",
+        "Pessoa Teste",
+        "Setor Teste",
+        123,
+        "Cidade Teste",
+    ]
+    assert atualizado.max_row == 2
 
 
 def test_margin_rows_already_accepted_or_rejected_are_not_validated(

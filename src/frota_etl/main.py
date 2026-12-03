@@ -15,6 +15,7 @@ from .database import (
     fazer_backup,
     importar_relacao_excel,
     inicializar,
+    ler_registros_aceitos,
     ler_marca_dagua,
     ler_registros_rejeitados,
 )
@@ -48,6 +49,7 @@ def configurar_logging() -> None:
 def exportar(destino: str, registros: list[RegistroTransformado]) -> Path:
     """Adiciona os registros coletados diretamente na planilha de controle."""
     from openpyxl import load_workbook
+    from openpyxl.styles.numbers import is_date_format
 
     arquivo = Path(destino)
     if not arquivo.exists():
@@ -100,11 +102,15 @@ def exportar(destino: str, registros: list[RegistroTransformado]) -> Path:
             ultima_linha = linha
 
     linha_destino = ultima_linha + 1
-    formato_data = "mm-dd-yy"
+    formato_data = "dd/mm/yyyy"
     if mapa["data"]:
         for linha in range(linha_inicial, aba.max_row + 1):
-            if aba.cell(linha, mapa["data"]).value is not None:
-                formato_data = aba.cell(linha, mapa["data"]).number_format
+            celula_data = aba.cell(linha, mapa["data"])
+            if (
+                celula_data.value is not None
+                and is_date_format(celula_data.number_format)
+            ):
+                formato_data = celula_data.number_format
                 break
 
     existentes = set()
@@ -278,6 +284,7 @@ def executar(
             not completo
             and resultado.linha_inicial is None
             and resultado.motivo_fallback is None
+            and not exportar_excel
         ):
             log.info(
                 "Resumo: lidos=0, inseridos=0, já existentes=0, rejeitados={}, "
@@ -298,7 +305,9 @@ def executar(
             ) if resultado.total_linhas else None,
         )
         if exportar_excel:
-            destino = exportar(config.excel_destino, registros)
+            destino = exportar(
+                config.excel_destino, ler_registros_aceitos(conexao)
+            )
             log.info("Planilha atualizada em %s", destino)
         log.info(
             "Resumo: lidos=%d, inseridos=%s, já existentes=%s, rejeitados=%s, "

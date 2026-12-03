@@ -337,6 +337,46 @@ def ler_registros_rejeitados(
     return registros
 
 
+def ler_registros_aceitos(conexao: sqlite3.Connection) -> list[RegistroTransformado]:
+    """Lê registros aceitos para exportação, inclusive cargas anteriores."""
+    linhas = conexao.execute(
+        """SELECT r.id_origem, r.data_hora, v.placa, v.modelo, m.nome,
+        r.setor, r.cidade, r.km
+        FROM registros AS r
+        JOIN veiculos AS v ON v.id_veiculo = r.id_veiculo
+        JOIN motoristas AS m ON m.id_motorista = r.id_motorista
+        WHERE r.rejeitado = 0
+        AND NOT EXISTS (
+            SELECT 1 FROM registros_rejeitados AS rejeitado
+            WHERE rejeitado.id_origem = r.id_origem
+        )
+        ORDER BY r.data_hora, r.id_registro"""
+    ).fetchall()
+    return [
+        RegistroTransformado(
+            id_origem=id_origem,
+            data_hora_original=data_hora,
+            placa_original=placa,
+            responsavel_original=responsavel,
+            setor_original=setor or "",
+            cidade_original=cidade or "",
+            km_original=str(km),
+            modelo_original=modelo or "",
+            data_hora=data_hora,
+            placa=placa,
+            responsavel=responsavel,
+            setor=setor or "",
+            cidade=cidade or "",
+            modelo=modelo or "",
+            km=km,
+        )
+        for (
+            id_origem, data_hora, placa, modelo, responsavel,
+            setor, cidade, km,
+        ) in linhas
+    ]
+
+
 def importar_relacao_excel(conexao: sqlite3.Connection, caminho: str) -> dict[str, int]:
     """Importa setores por responsável e modelos por placa da planilha de controle."""
     if not caminho:

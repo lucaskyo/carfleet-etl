@@ -44,3 +44,35 @@ def test_export_appends_once_with_existing_date_format_and_ignores_description(t
     assert atualizado["H3"].value is None
     assert atualizado["A4"].value is None
 
+
+def test_export_uses_date_format_when_existing_dates_are_text(tmp_path):
+    arquivo = tmp_path / "controle.xlsx"
+    workbook = Workbook()
+    sheet = workbook.active
+    sheet.append(["Data", "Placa", "Modelo", "Responsável", "Setor", "KM Atual", "Cidades"])
+    sheet.append(["07/10/2026", "ABC1D23", "Modelo Teste", "Pessoa Exemplo", "Setor Teste", 100, "Cidade Teste"])
+    workbook.save(arquivo)
+    registro = RegistroTransformado(
+        id_origem="08/10/2026 10:00:00|DEF2G34",
+        data_hora_original="08/10/2026 10:00:00",
+        placa_original="DEF2G34",
+        responsavel_original="Pessoa Teste",
+        setor_original="Setor Teste",
+        cidade_original="Cidade Teste",
+        km_original="123",
+        modelo_original="Modelo Teste",
+        data_hora="2026-10-08 10:00:00",
+        placa="DEF2G34",
+        responsavel="Pessoa Teste",
+        setor="Setor Teste",
+        cidade="Cidade Teste",
+        modelo="Modelo Teste",
+        km=123,
+    )
+
+    exportar(str(arquivo), [registro])
+
+    atualizado = load_workbook(arquivo, data_only=True).active
+    assert atualizado["A3"].value == datetime(2026, 10, 8, 10, 0)
+    assert atualizado["A3"].number_format == "dd/mm/yyyy"
+

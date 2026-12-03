@@ -153,7 +153,7 @@ Se `EXCEL_RELACAO` estiver configurado, a primeira aba do arquivo é importada a
 
 `--exportar-excel` requer um `EXCEL_DESTINO` existente. O programa usa a primeira aba, procura o cabeçalho nas primeiras 20 linhas e exige as colunas Data, Placa, Modelo, Responsável, Setor, KM (ou KM Atual) e Cidade (ou Cidades). Os cabeçalhos são identificados sem distinção entre maiúsculas/minúsculas ou acentos; Responsável é reconhecido quando o cabeçalho contém `respons`. Registros inválidos não são exportados.
 
-Os novos valores são escritos nas colunas correspondentes, sem alterar colunas não mapeadas, como Descrição. O formato numérico da data é copiado da primeira célula de data já preenchida; se não houver uma, é usado `mm-dd-yy`. A exportação evita duplicatas pela combinação de data, placa, KM e responsável. O banco é confirmado antes de a planilha ser guardada, portanto uma falha na exportação não desfaz a carga já concluída no SQLite.
+Os novos valores são escritos nas colunas correspondentes, sem alterar colunas não mapeadas, como Descrição. O formato da data é copiado de uma célula que já tenha um formato Excel de data; valores existentes guardados como texto não são usados como referência. Se não houver um formato de data aplicável, é usado `dd/mm/yyyy`. A exportação evita duplicatas pela combinação de data, placa, KM e responsável. O banco é confirmado antes de a planilha ser guardada, portanto uma falha na exportação não desfaz a carga já concluída no SQLite.
 
 ## Logs, backups e testes
 
