@@ -182,15 +182,26 @@ linhas da grade do Google Sheets.
   registros.
 
 Respostas inválidas são mantidas em `registros_rejeitados`, junto com os dados
-originais e o motivo da rejeição. A tabela `registros` contém apenas registros
-aceitos. O schema também mantém os cadastros `veiculos` e `motoristas`; a
-relação Excel atualiza o setor de cada responsável e o modelo associado a
-cada placa antes da carga.
+originais e o motivo da rejeição. A tabela `registros` guarda os registros
+aceitos; cópias legadas cujo `id_origem` também aparece em
+`registros_rejeitados` ficam marcadas como rejeitadas. O schema também mantém
+os cadastros `veiculos` e `motoristas`; a relação Excel atualiza o setor de
+cada responsável e o modelo associado a cada placa antes da carga.
+Ao gravar uma rejeição, o setor do cadastro de motoristas tem prioridade; se
+não houver setor cadastrado, o ETL preserva o setor enviado pelo formulário.
+Setores vazios ou `"."` não substituem valores válidos, e setores antigos
+vazios são preenchidos quando há um mapeamento confiável pelo responsável.
 
 ## Banco e saída Excel
 
-O SQLite usa `dados/frota.db` por padrão. A view `vw_registros` disponibiliza
-`placa`, `modelo`, `responsavel`, `setor`, `cidade`, `km` e `data_hora`.
+O SQLite usa `dados/frota.db` por padrão. A tabela `registros` contém a coluna
+`rejeitado` (`0` para aceito, `1` para rejeitado), e a tabela
+`registros_rejeitados` mantém essa marca como `1`. A view `vw_registros` reúne
+aceitos e rejeitados e disponibiliza `placa`, `modelo`, `responsavel`, `setor`,
+`cidade`, `km`, `data_hora` e `rejeitado`. Se o mesmo `id_origem` existir nas
+duas tabelas, a view mostra apenas uma linha, marcada como rejeitada. A view
+ordena registros cronologicamente do mais antigo para o mais novo, convertendo
+timestamps rejeitados para ordenação; datas inválidas ficam no final.
 
 Antes da carga normal é criado um backup diário em `backups/`; são mantidos os
 14 backups mais recentes. Logs rotativos são gravados em `logs/etl.log`.
@@ -208,8 +219,8 @@ py -m compileall -q src tests
 
 Os testes cobrem normalização e validação dos registros, intervalos e fallbacks
 da extração, retries da API, referência de KM no banco, transação da marca
-d'água, reprocessamento de rejeições, carga dos setores/modelos, exportação
-Excel e o comportamento sem gravação do `--dry-run`.
+d'água, reprocessamento de rejeições, preenchimento de setor, carga dos
+setores/modelos, exportação Excel e o comportamento sem gravação do `--dry-run`.
 
 ## 📁 Estrutura do projeto
 

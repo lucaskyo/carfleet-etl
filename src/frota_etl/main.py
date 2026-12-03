@@ -10,6 +10,7 @@ from datetime import datetime
 from .database import (
     buscar_ids_existentes,
     buscar_referencias_km,
+    completar_setores,
     conectar,
     fazer_backup,
     importar_relacao_excel,
@@ -173,6 +174,13 @@ def executar(
             inicializar(conexao)
             fazer_backup(config.db_path)
             importar_relacao_excel(conexao, config.excel_relacao)
+            setores_atualizados = completar_setores(conexao)
+            if any(setores_atualizados.values()):
+                log.info(
+                    "Setores preenchidos: registros=%d, rejeitados=%d",
+                    setores_atualizados["registros"],
+                    setores_atualizados["registros_rejeitados"],
+                )
 
         marca = None
         if conexao is not None:

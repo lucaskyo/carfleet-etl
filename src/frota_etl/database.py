@@ -38,7 +38,8 @@ CREATE TABLE IF NOT EXISTS registros (
     km INTEGER NOT NULL CHECK (km >= 0),
     data_hora TEXT NOT NULL,
     cidade TEXT,
-    setor TEXT
+    setor TEXT,
+    rejeitado INTEGER NOT NULL DEFAULT 0 CHECK (rejeitado IN (0, 1))
 );
 CREATE INDEX IF NOT EXISTS idx_registros_veiculo_data
     ON registros(id_veiculo, data_hora);
@@ -53,7 +54,8 @@ CREATE TABLE IF NOT EXISTS registros_rejeitados (
     km TEXT,
     modelo TEXT,
     motivo TEXT NOT NULL,
-    registrado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+    registrado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    rejeitado INTEGER NOT NULL DEFAULT 1 CHECK (rejeitado IN (0, 1))
 );
 CREATE TABLE IF NOT EXISTS controle_carga (
     chave TEXT PRIMARY KEY,
@@ -61,9 +63,12 @@ CREATE TABLE IF NOT EXISTS controle_carga (
     ultimo_carimbo TEXT NOT NULL,
     atualizado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
-DROP VIEW IF EXISTS vw_registros_km;
+"""
+
+VIEW_SCHEMA = """
 DROP VIEW IF EXISTS vw_registros;
 CREATE VIEW vw_registros AS
+WITH dados AS (
     SELECT
         v.placa,
         v.modelo,
@@ -71,10 +76,70 @@ CREATE VIEW vw_registros AS
         r.setor,
         r.cidade,
         r.km,
-        r.data_hora
+        r.data_hora,
+        r.rejeitado,
+        r.data_hora AS data_ordenacao_bruta,
+        r.id_origem
     FROM registros AS r
     JOIN veiculos AS v ON v.id_veiculo = r.id_veiculo
-    JOIN motoristas AS m ON m.id_motorista = r.id_motorista;
+    JOIN motoristas AS m ON m.id_motorista = r.id_motorista
+    UNION ALL
+    SELECT
+        rj.placa,
+        rj.modelo,
+        rj.responsavel,
+        rj.setor,
+        rj.cidade,
+        rj.km,
+        rj.data_hora_original AS data_hora,
+        rj.rejeitado,
+        CASE
+            WHEN length(trim(COALESCE(rj.data_hora_original, ''))) = 19
+             AND substr(trim(rj.data_hora_original), 3, 1) = '/'
+             AND substr(trim(rj.data_hora_original), 6, 1) = '/'
+             AND substr(trim(rj.data_hora_original), 11, 1) = ' '
+            THEN substr(trim(rj.data_hora_original), 7, 4) || '-' ||
+                 substr(trim(rj.data_hora_original), 4, 2) || '-' ||
+                 substr(trim(rj.data_hora_original), 1, 2) ||
+                 substr(trim(rj.data_hora_original), 11, 9)
+            ELSE NULL
+        END AS data_ordenacao_bruta,
+        rj.id_origem
+    FROM registros_rejeitados AS rj
+    WHERE NOT EXISTS (
+        SELECT 1 FROM registros AS r
+        WHERE r.id_origem = rj.id_origem
+    )
+),
+ordenados AS (
+    SELECT
+        *,
+        CASE
+            WHEN substr(data_hora, 3, 1) = '/'
+             AND strftime(
+                 '%d/%m/%Y %H:%M:%S', data_ordenacao_bruta
+             ) = trim(data_hora)
+            THEN data_ordenacao_bruta
+            WHEN substr(data_hora, 5, 1) = '-'
+             AND strftime(
+                 '%Y-%m-%d %H:%M:%S', data_ordenacao_bruta
+             ) = trim(data_hora)
+            THEN data_ordenacao_bruta
+            ELSE NULL
+        END AS data_ordenacao
+    FROM dados
+)
+SELECT
+    placa,
+    modelo,
+    responsavel,
+    setor,
+    cidade,
+    km,
+    data_hora,
+    rejeitado
+FROM ordenados
+ORDER BY data_ordenacao IS NULL, data_ordenacao, id_origem;
 """
 
 
@@ -86,14 +151,56 @@ def conectar(caminho: Path) -> sqlite3.Connection:
     return conexao
 
 
+def atualizar_view_registros(conexao: sqlite3.Connection) -> None:
+    """Recria somente a view de registros."""
+    conexao.executescript(VIEW_SCHEMA)
+    conexao.commit()
+
+
 def inicializar(conexao: sqlite3.Connection) -> None:
     """Cria tabelas e a view sem apagar dados existentes."""
+    tabelas = {
+        linha[0]
+        for linha in conexao.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table'"
+        )
+    }
+    if "registros" in tabelas:
+        colunas_registros = {
+            linha[1] for linha in conexao.execute("PRAGMA table_info(registros)")
+        }
+        if "rejeitado" not in colunas_registros:
+            conexao.execute(
+                """ALTER TABLE registros ADD COLUMN rejeitado
+                INTEGER NOT NULL DEFAULT 0 CHECK (rejeitado IN (0, 1))"""
+            )
+    if "registros_rejeitados" in tabelas:
+        colunas_rejeitados = {
+            linha[1]
+            for linha in conexao.execute("PRAGMA table_info(registros_rejeitados)")
+        }
+        if "rejeitado" not in colunas_rejeitados:
+            conexao.execute(
+                """ALTER TABLE registros_rejeitados ADD COLUMN rejeitado
+                INTEGER NOT NULL DEFAULT 1 CHECK (rejeitado IN (0, 1))"""
+            )
+
     conexao.executescript(SCHEMA)
     colunas_motoristas = {
         linha[1] for linha in conexao.execute("PRAGMA table_info(motoristas)")
     }
     if "setor" not in colunas_motoristas:
         conexao.execute("ALTER TABLE motoristas ADD COLUMN setor TEXT")
+    conexao.execute(
+        """UPDATE registros SET rejeitado = CASE
+        WHEN EXISTS (
+            SELECT 1 FROM registros_rejeitados
+            WHERE registros_rejeitados.id_origem = registros.id_origem
+        ) THEN 1 ELSE 0 END"""
+    )
+    conexao.execute("UPDATE registros_rejeitados SET rejeitado = 1")
+    conexao.execute("DROP VIEW IF EXISTS vw_registros_km")
+    atualizar_view_registros(conexao)
     conexao.commit()
 
 
@@ -279,8 +386,10 @@ def importar_relacao_excel(conexao: sqlite3.Connection, caminho: str) -> dict[st
         placa = planilha.cell(linha, cabecalhos["placa"]).value
         modelo = planilha.cell(linha, cabecalhos["modelo"]).value if "modelo" in cabecalhos else None
 
-        if responsavel and setor:
-            nomes_setores[str(responsavel).strip()] = str(setor).strip()
+        nome_responsavel = str(responsavel or "").strip()
+        setor_texto = str(setor or "").strip()
+        if nome_responsavel and nome_responsavel != "." and setor_texto and setor_texto != ".":
+            nomes_setores[nome_responsavel] = setor_texto
         if placa:
             normalizada = normalizar_placa(placa)
             if modelo:
@@ -321,6 +430,52 @@ def importar_relacao_excel(conexao: sqlite3.Connection, caminho: str) -> dict[st
 
     conexao.commit()
     return {"motoristas": motoristas, "veiculos": veiculos}
+
+
+def completar_setores(conexao: sqlite3.Connection) -> dict[str, int]:
+    """Preenche setores vazios usando o cadastro de motoristas."""
+    cursor = conexao.execute(
+        """UPDATE registros
+        SET setor = (
+            SELECT setor FROM motoristas
+            WHERE motoristas.id_motorista = registros.id_motorista
+        )
+        WHERE (setor IS NULL OR TRIM(setor) IN ('', '.'))
+        AND EXISTS (
+            SELECT 1 FROM motoristas
+            WHERE motoristas.id_motorista = registros.id_motorista
+              AND setor IS NOT NULL AND TRIM(setor) NOT IN ('', '.')
+        )"""
+    )
+    registros_atualizados = cursor.rowcount
+
+    setores_motoristas = {
+        chave_nome(nome): setor.strip()
+        for nome, setor in conexao.execute(
+            """SELECT nome, setor FROM motoristas
+            WHERE setor IS NOT NULL AND TRIM(setor) NOT IN ('', '.')"""
+        )
+    }
+    pendentes = conexao.execute(
+        """SELECT id_origem, responsavel FROM registros_rejeitados
+        WHERE setor IS NULL OR TRIM(setor) IN ('', '.')"""
+    ).fetchall()
+    atualizacoes = []
+    for id_origem, responsavel in pendentes:
+        setor = setores_motoristas.get(chave_nome(responsavel))
+        if setor:
+            atualizacoes.append((setor, id_origem))
+    cursor = conexao.executemany(
+        """UPDATE registros_rejeitados SET setor = ?
+        WHERE id_origem = ? AND (setor IS NULL OR TRIM(setor) IN ('', '.'))""",
+        atualizacoes,
+    )
+    rejeitados_atualizados = cursor.rowcount
+    conexao.commit()
+    return {
+        "registros": registros_atualizados,
+        "registros_rejeitados": rejeitados_atualizados,
+    }
 
 
 def fazer_backup(caminho: Path, pasta: Path = Path("backups")) -> Path:
