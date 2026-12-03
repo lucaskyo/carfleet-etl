@@ -1,4 +1,4 @@
-# Car fleet ETL 🚗
+# Carfleet ETL 🚗
 
 ![Python](https://img.shields.io/badge/python-%233670A0.svg?style=for-the-badge&logo=python&logoColor=ffdd54)
 ![Pandas](https://img.shields.io/badge/Pandas-%23150458.svg?style=for-the-badge&logo=pandas&logoColor=white)
@@ -6,31 +6,27 @@
 ![Pytest](https://img.shields.io/badge/pytest-%23ffffff.svg?style=for-the-badge&logo=pytest&logoColor=2f9fe3)
 ![GitHub Actions](https://img.shields.io/badge/github%20actions-%232671E5.svg?style=for-the-badge&logo=githubactions&logoColor=white)
 
+Aplicação Python que lê respostas de um Google Sheets (preenchido por um Google Forms), normaliza e valida os dados de uso dos veículos, grava registros aceitos e rejeitados em SQLite e, se solicitado, acrescenta os registros aceitos a uma planilha Excel de controle.
 
-Pipeline ETL em Python para coletar respostas de um Google Forms armazenadas no Google Sheets, validar e normalizar os dados, persistir os registros em SQLite e, opcionalmente, acrescentá-los a uma planilha Excel de controle da frota.
+## Como funciona
 
-## Arquitetura e fluxo
+Uma execução normal segue estas etapas:
 
-Uma execução normal segue esta sequência:
+1. Carrega as opções do arquivo `.env` e do ambiente do processo. Se uma opção existir nos dois lugares, prevalece a variável do processo.
+2. Autentica no Google Sheets com uma conta de serviço, abre a planilha configurada e lê a aba selecionada.
+3. Na leitura incremental, compara a planilha com a marca d'água gravada no banco e consulta apenas o intervalo necessário, com uma margem configurável.
+4. Normaliza cada resposta e verifica campos obrigatórios, data, placa, quilometragem e consistência do KM por veículo.
+5. Em execução normal, inicializa ou migra o banco, cria o backup por execução, importa a relação Excel configurada e carrega aceitos, rejeitados e marca d'água.
+6. Com `--exportar-excel`, acrescenta também os registros válidos à planilha de controle.
 
-1. Lê a configuração do ambiente e do arquivo `.env`.
-2. Busca a primeira aba da planilha Google ou a aba definida em `GOOGLE_ABA`. Cada chamada à API é repetida após falhas transitórias, com três novas tentativas e esperas de 2, 4 e 8 segundos.
-3. Converte cada resposta para o modelo interno, separando modelo e placa quando o campo `Carro` contém ambos (por exemplo, `modelo_carro ABC-1A23`).
-4. Valida campos, formatos, datas, placas e quilometragem; cada veículo usa
-   como referência o último KM registrado no SQLite antes das novas respostas.
-5. Em execução normal, inicializa o SQLite, cria um backup diário, importa a relação de responsáveis/setores e veículos/modelos e persiste registros aceitos e rejeitados.
-6. Com `--exportar-excel`, acrescenta as respostas válidas à planilha de controle, mantendo o formato de data encontrado nas linhas existentes.
+O modo `--dry-run` executa a leitura e as validações sem criar ou alterar o banco, importar a relação Excel, criar backups ou exportar. Se já existir um banco configurado, abre-o apenas para leitura para consultar a marca d'água, os IDs já processados e as referências de KM. O modo ainda grava logs.
 
-`--dry-run` executa extração e validação sem gravar no banco, atualizar a marca d'água, importar a planilha de relação ou exportar registros. Quando o banco já existe, ele pode consultar a marca e a referência de KM em modo somente leitura. A execução ainda escreve logs em `logs/etl.log`.
+## Requisitos e instalação
 
-## Requisitos
-
-- Python 3.11 ou superior.
-- Google Sheets API e Google Drive API habilitadas no projeto Google Cloud.
-- Credencial de conta de serviço com acesso de leitura à planilha de respostas.
-- Arquivo Excel de relação/destino quando for usar o enriquecimento ou a exportação Excel.
-
-## Instalação
+- Python 3.10 ou superior.
+- A API Google Sheets ativada no projeto Google Cloud.
+- Chave JSON de uma conta de serviço com acesso à planilha de respostas.
+- Arquivo Excel de relação e/ou destino, caso se use a importação da relação ou a exportação Excel.
 
 No PowerShell, na pasta do projeto:
 
@@ -41,202 +37,156 @@ py -m pip install -r requirements.txt
 Copy-Item .env.example .env
 ```
 
-Baixe a chave JSON da conta de serviço como `credenciais.json`, mantenha-a fora do controle de versão e compartilhe a planilha Google com o e-mail da conta de serviço. Configure os valores de ambiente descritos abaixo antes de executar. Não publique a chave JSON nem o arquivo `.env`.
+Edite `.env` e preencha, no mínimo, `GOOGLE_SHEET_ID` e os caminhos necessários para o seu uso. Guarde a chave JSON em `credenciais.json` (ou configure outro caminho em `GOOGLE_CREDENCIAIS`) e compartilhe a planilha com o e-mail da conta de serviço. `.env` e `credenciais.json` são ignorados pelo Git: não os publique nem inclua segredos no repositório.
 
 ## Configuração
 
-As variáveis são lidas de `.env` e podem ser substituídas por variáveis de ambiente do processo.
+O arquivo `.env.example` contém os valores iniciais sugeridos. Os caminhos relativos são interpretados a partir da pasta de trabalho atual; execute os comandos a partir da raiz do projeto ou configure caminhos absolutos.
 
-| Variável | Padrão | Finalidade |
+| Variável | Valor em `.env.example` | Descrição |
 | --- | --- | --- |
 | `GOOGLE_CREDENCIAIS` | `credenciais.json` | Caminho para a chave JSON da conta de serviço. |
-| `GOOGLE_SHEET_ID` | Vazio | ID da planilha Google que contém respostas do Forms. |
-| `GOOGLE_ABA` | Vazio | Nome da aba, vazio usa a primeira aba. |
+| `GOOGLE_SHEET_ID` | vazio | ID da planilha Google com as respostas. É necessário configurar. |
+| `GOOGLE_ABA` | vazio | Aba a consultar. Vazio seleciona a primeira aba da planilha. |
 | `DB_PATH` | `dados/frota.db` | Caminho do banco SQLite. |
-| `LIMITE_SALTO_KM` | `3000` | Maior aumento de KM aceito entre referências consecutivas do mesmo veículo. |
-| `AUTO_CADASTRAR_VEICULO` | `true` | Permite cadastrar placas ainda desconhecidas. |
-| `EXCEL_RELACAO` | Caminho Windows definido em `settings.py` | Planilha cujo cadastro fornece responsáveis/setores e placas/modelos. Vazio desativa a importação da relação. |
-| `EXCEL_DESTINO` | Caminho Windows definido em `settings.py` | Arquivo Excel atualizado por `--exportar-excel`. |
-| `MARGEM_LINHAS` | `50` | Quantidade de linhas anteriores à marca d'água relidas no modo incremental. |
+| `LIMITE_SALTO_KM` | `3000` | Aumento máximo de KM permitido entre referências consecutivas do mesmo veículo. |
+| `AUTO_CADASTRAR_VEICULO` | `true` | Se `false`, placas que ainda não constem no cadastro são rejeitadas. |
+| `EXCEL_RELACAO` | vazio | Planilha opcional para importar setores de responsáveis e modelos de veículos. |
+| `EXCEL_DESTINO` | vazio | Planilha de controle atualizada por `--exportar-excel`. |
+| `MARGEM_LINHAS` | `50` | Número de linhas anteriores à marca d'água incluídas na leitura incremental. |
 
-`EXCEL_RELACAO` e `EXCEL_DESTINO` podem apontar para o mesmo arquivo. Os caminhos devem existir e ser graváveis conforme a operação; mantenha o arquivo fechado no Excel durante a exportação para evitar bloqueios.
+Para valores booleanos, `1`, `true`, `sim` e `yes` (sem distinção entre maiúsculas e minúsculas) significam verdadeiro; outros valores significam falso. Os fallbacks usados pelo código quando uma variável não está definida são: credenciais/ID/aba vazios, `DB_PATH` igual a `.` (não é um destino de banco válido), limite de KM `3000`, autocadastro ativo, caminhos Excel vazios e margem `50`. Por isso, copie o `.env.example` e configure as variáveis para a execução em vez de depender dos fallbacks.
 
-## Cabeçalhos da planilha de respostas
+`EXCEL_RELACAO` e `EXCEL_DESTINO` podem apontar para o mesmo arquivo. O arquivo de destino deve existir e estar fechado no Excel durante a exportação; caso contrário, a gravação pode falhar.
 
-O ETL localiza os dados pelos **nomes dos cabeçalhos**, não pela posição das
-colunas. Portanto, você pode mudar a ordem das perguntas/colunas no Forms ou na
-planilha sem alterar o código, desde que os cabeçalhos mantenham os nomes
-configurados.
+## Formato da folha de respostas
 
-O mapeamento fica em `COLUNAS`, no arquivo `src/frota_etl/settings.py`. Por
-padrão, os cabeçalhos esperados são:
+Os cabeçalhos são comparados pelo nome exato definido no dicionário `COLUNAS` em `src/frota_etl/settings.py`, não pela posição da coluna. O mapeamento padrão é:
 
-| Campo usado pelo ETL | Cabeçalho esperado na planilha |
-| --- | --- |
-| Data e hora | `Carimbo de data/hora` |
-| Responsável | `Responsável` |
-| Cidade | `Cidade` |
-| Quilometragem | `Quilometragem` |
-| Veículo | `Carro` ou `Placa` |
-| Setor | `Setor` (opcional) |
-| Modelo | `Modelo do veículo` (opcional) |
+| Informação | Cabeçalho padrão | Obrigatório |
+| --- | --- | --- |
+| Data e hora da resposta | `Carimbo de data/hora` | Sim |
+| Responsável | `Responsável` | Sim |
+| Cidade | `Cidade` | Sim |
+| Quilometragem | `Quilometragem` | Sim |
+| Veículo | `Carro` ou `Placa` | Sim: pelo menos um dos dois cabeçalhos |
+| Setor | `Setor` | Não |
+| Modelo | `Modelo do veículo` | Não |
 
-O programa **não interpreta automaticamente cabeçalhos renomeados nem tenta
-adivinhar qual coluna representa cada informação**. Se uma pergunta for
-renomeada e o cabeçalho da planilha mudar, atualize o valor correspondente em
-`COLUNAS` no `settings.py`. Caso contrário, a extração apresentará erro
-indicando os cabeçalhos obrigatórios ausentes e os que foram encontrados.
+O ETL não adivinha cabeçalhos renomeados. Se o título de uma pergunta mudar, atualize o valor correspondente em `COLUNAS`. A ordem das colunas pode mudar sem ajuste, desde que os nomes configurados continuem presentes.
 
-O valor de `Carro` pode reunir modelo e placa, por exemplo `modelo_carro ABC-1A23`;
-nesse caso, o ETL separa os dois valores. Se houver uma coluna `Placa`
-preenchida, ela tem precedência. `Carro` e `Placa` são alternativas: basta que
-um desses cabeçalhos exista na planilha.
+Quando a coluna `Placa` tem um valor, ele é usado. Se estiver vazia ou não existir, o programa tenta extrair uma placa do campo `Carro`; se esse texto também contiver um modelo, o restante do texto é usado como modelo, salvo se `Modelo do veículo` já estiver preenchido. Os formatos de placa aceitos são o antigo (`ABC1234`) e o Mercosul (`ABC1D23`), com espaços ou hífen opcionais.
 
 ## Execução
 
 ```powershell
 py main.py
 py main.py --dry-run
+py main.py --completo
 py main.py --exportar-excel
 py main.py --help
 ```
 
-Também é possível executar o pacote:
+Também é possível iniciar o pacote:
 
 ```powershell
 $env:PYTHONPATH = "src"
 py -m frota_etl
 ```
 
-Uma execução sem argumentos carrega os registros no SQLite. `--exportar-excel`
-faz a mesma carga e também acrescenta registros na planilha de controle.
-`--completo` ignora a marca d'água e lê todas as respostas da planilha.
-`--dry-run` valida a leitura escolhida sem gravar no banco nem atualizar a marca
-d'água; pode ser combinado com `--completo`. Erros são registrados no log e
-retornam código de saída `1`; sucesso retorna `0`.
+| Opção | Efeito |
+| --- | --- |
+| Sem opção | Lê de forma incremental, valida e grava no SQLite. |
+| `--dry-run` | Lê e valida sem gravar no banco nem atualizar a planilha Excel. |
+| `--completo` | Lê toda a planilha e reavalia rejeições anteriormente guardadas. |
+| `--exportar-excel` | Faz a carga normal e acrescenta os registros válidos no Excel configurado em `EXCEL_DESTINO`. |
 
-## Carga incremental
+As opções podem ser combinadas: por exemplo, `py main.py --dry-run --completo` valida todas as respostas sem persistir alterações. O processo retorna código `0` em caso de sucesso e `1` quando ocorre uma falha; detalhes da exceção são escritos no log.
 
-Por padrão, cada execução lê somente as respostas recentes. A tabela SQLite
-`controle_carga` guarda, por planilha/aba (`GOOGLE_SHEET_ID:GOOGLE_ABA`), o
-número da última linha processada e o valor bruto de seu carimbo de data/hora.
-Após uma carga bem-sucedida, registros, rejeições e marca d'água são gravados
-na mesma transação; em caso de falha, o rollback mantém a marca anterior para
-que a próxima execução tente novamente o intervalo.
+## Carga incremental e validação
 
-`MARGEM_LINHAS` controla quantas linhas anteriores à última linha processada
-são relidas para cobrir exclusões e reordenações recentes. O padrão é `50`;
-por exemplo, uma marca na linha 100 com margem 50 inicia a próxima leitura na
-linha 50. Linhas relidas não duplicam os registros, pois `id_origem` continua
-único no SQLite e os inserts usam `INSERT OR IGNORE`.
+### Marca d'água
 
-O ETL valida a marca antes da leitura parcial. Se a planilha encolheu, o
-carimbo guardado na linha marcada mudou, ou ainda não há marca d'água (como na
-primeira execução com um banco existente), registra um aviso e lê a planilha
-inteira. A conferência de carimbo detecta alterações/reordenações que mudem o
-valor da coluna A naquela linha; a margem cobre mudanças recentes dentro do
-trecho relido. `--completo` pode ser usado para uma recuperação ou revalidação
-independentemente dessas verificações.
+A tabela `controle_carga` guarda, por planilha/aba, o número da última linha processada e o valor original do carimbo de data/hora dessa linha. A chave é `GOOGLE_SHEET_ID:GOOGLE_ABA`; quando `GOOGLE_ABA` está vazia, representa a primeira aba.
 
-```powershell
-py main.py                         # incremental (padrão)
-py main.py --completo              # leitura completa e reavalia rejeições
-py main.py --dry-run               # valida o intervalo incremental sem gravar
-py main.py --dry-run --completo    # valida a planilha inteira sem gravar
-```
+`MARGEM_LINHAS` faz com que linhas anteriores à marca também sejam relidas. Por exemplo, com marca na linha 100 e margem 50, a próxima consulta começa na linha 50 e segue até a última linha preenchida da coluna A. IDs já registrados em aceitos ou rejeitados são removidos do lote incremental, evitando reprocessar linhas repetidas pela margem.
 
-No modo completo, rejeições já salvas também são revalidadas. Se agora forem
-aprovadas, são inseridas como registros e removidas da tabela de rejeições na
-mesma transação. Antes da validação de KM, respostas cujo `id_origem` já está
-em `registros` ou `registros_rejeitados` são retiradas do lote da planilha. Para
-cada placa restante, o ETL consulta o registro do banco mais recente cuja data
-seja anterior ou igual à primeira resposta nova daquela placa. As respostas
-novas são então verificadas em ordem crescente de data/hora: o KM não pode ser
-menor que a referência nem exceder `LIMITE_SALTO_KM`. Um registro rejeitado não
-altera a referência; um registro aprovado passa a ser a próxima referência.
-Se um mesmo `id_origem` existir nas tabelas de aceitos e rejeitados (por
-exemplo, dados legados inconsistentes), ele é ignorado como referência.
-Sem histórico, o primeiro KM novo estabelece a referência sem comparação.
+O programa recorre à leitura completa se ainda não houver marca, se a planilha tiver menos linhas do que a marca ou se o carimbo da linha marcada tiver mudado. A comparação do carimbo verifica a linha guardada; a margem cobre alterações recentes dentro do trecho relido. `--completo` ignora a marca e consulta todas as respostas. As chamadas à API são repetidas até três vezes após falhas, com esperas de 2, 4 e 8 segundos.
 
-O log informa o modo, o intervalo de linhas consultado, o total atual de linhas
-na planilha, quantas respostas foram lidas e o resumo de inserções,
-duplicidades e rejeições por motivo. A extração usa o último valor preenchido
-da coluna A (carimbo, obrigatoriamente presente), não a capacidade total de
-linhas da grade do Google Sheets.
+Registros, rejeições e nova marca d'água são gravados em uma única transação. Se a carga falhar, o rollback preserva a marca anterior para que o intervalo possa ser tentado novamente. A inicialização, o backup e a importação da relação Excel acontecem antes dessa transação.
 
-## Contrato de dados e validações
+### Regras de transformação e consistência
 
-- Data/hora do formulário: `DD/MM/AAAA HH:MM:SS`; datas mais de um dia no
-  futuro são rejeitadas.
-- Placas: formatos brasileiro antigo (`ABC1234`) e Mercosul (`ABC1D23`),
-  normalizados para maiúsculas sem separadores.
-- Quilometragem: número inteiro não negativo; ponto de milhar é aceito e
-  removido (por exemplo, `12.345`). Valores decimais não são aceitos.
-- Responsáveis e cidades têm espaços normalizados e capitalização padronizada.
-- Por veículo, cada registro novo é comparado com a referência de KM mais
-  recente no banco até a primeira data/hora nova e, depois, com o último
-  registro novo aprovado. KM menor que a referência ou aumento acima de
-  `LIMITE_SALTO_KM` rejeita a resposta; rejeições não avançam a referência.
-- A chave idempotente do banco é `id_origem`, formada pelo timestamp original e
-  pela placa normalizada. Ela impede reinserir a mesma resposta na tabela de
-  registros.
+- Campos obrigatórios vazios são rejeitados.
+- A data deve seguir `DD/MM/AAAA HH:MM:SS`; datas mais de um dia no futuro são rejeitadas. Datas são guardadas no banco como `AAAA-MM-DD HH:MM:SS`.
+- Placas são normalizadas para maiúsculas e sem hífen/espaços.
+- O KM deve ser um inteiro não negativo. Pontos são removidos como separadores de milhar (`12.345` resulta em `12345`); valores decimais não são suportados.
+- Responsável, setor e cidade têm espaços normalizados; nomes e cidades recebem capitalização padronizada.
+- Para cada veículo, as respostas novas são avaliadas em ordem de data/hora. A referência inicial é o registro aceito mais recente no banco até a primeira resposta nova. O primeiro KM sem histórico estabelece a referência. KM inferior à referência ou aumento acima de `LIMITE_SALTO_KM` é rejeitado. Rejeições não avançam a referência; aceitos passam a ser a próxima.
+- O identificador idempotente (`id_origem`) combina o carimbo original e a placa normalizada.
 
-Respostas inválidas são mantidas em `registros_rejeitados`, junto com os dados
-originais e o motivo da rejeição. A tabela `registros` guarda os registros
-aceitos; cópias legadas cujo `id_origem` também aparece em
-`registros_rejeitados` ficam marcadas como rejeitadas. O schema também mantém
-os cadastros `veiculos` e `motoristas`; a relação Excel atualiza o setor de
-cada responsável e o modelo associado a cada placa antes da carga.
-Ao gravar uma rejeição, o setor do cadastro de motoristas tem prioridade; se
-não houver setor cadastrado, o ETL preserva o setor enviado pelo formulário.
-Setores vazios ou `"."` não substituem valores válidos, e setores antigos
-vazios são preenchidos quando há um mapeamento confiável pelo responsável.
+Respostas rejeitadas são mantidas em `registros_rejeitados` com os valores recebidos (após normalização de espaços) e o motivo. No modo completo, rejeições guardadas que passem a ser válidas são inseridas como aceitos e removidas da tabela de rejeições. `--completo` é, portanto, a opção para reavaliar rejeições; a execução incremental não as reconsidera.
 
-## Banco e saída Excel
+## Banco de dados
 
-O SQLite usa `dados/frota.db` por padrão. A tabela `registros` contém a coluna
-`rejeitado` (`0` para aceito, `1` para rejeitado), e a tabela
-`registros_rejeitados` mantém essa marca como `1`. A view `vw_registros` reúne
-aceitos e rejeitados e disponibiliza `placa`, `modelo`, `responsavel`, `setor`,
-`cidade`, `km`, `data_hora` e `rejeitado`. Se o mesmo `id_origem` existir nas
-duas tabelas, a view mostra apenas uma linha, marcada como rejeitada. A view
-ordena registros cronologicamente do mais antigo para o mais novo, convertendo
-timestamps rejeitados para ordenação; datas inválidas ficam no final.
+O banco SQLite padrão, definido em `.env.example`, é `dados/frota.db`. Na inicialização são criados ou atualizados o schema e a view, sem apagar os dados existentes. As tabelas principais são:
 
-Antes da carga normal é criado um backup diário em `backups/`; são mantidos os
-14 backups mais recentes. Logs rotativos são gravados em `logs/etl.log`.
+| Tabela | Conteúdo |
+| --- | --- |
+| `veiculos` | Placas, modelos e cadastro de veículos. |
+| `motoristas` | Responsáveis, chave de comparação normalizada e setor cadastrado. |
+| `registros` | Respostas aceitas, com referências aos cadastros de veículo e responsável. |
+| `registros_rejeitados` | Respostas inválidas, valores recebidos e motivo da rejeição. |
+| `controle_carga` | Marca incremental por planilha/aba. |
 
-A exportação Excel usa a primeira aba da planilha destino e procura os cabeçalhos nas primeiras 20 linhas. Ela preenche Data, Placa, Modelo, Responsável, Setor, KM Atual e Cidades. 
+`vw_registros` reúne aceitos e rejeitados e expõe `placa`, `modelo`, `responsavel`, `setor`, `cidade`, `km`, `data_hora` e `rejeitado` (`0` para aceito, `1` para rejeitado). Se um ID existir nas duas tabelas de registros, a view apresenta uma linha marcada como rejeitada. A ordenação é cronológica, com datas inválidas no fim. A inicialização migra schemas legados, incluindo a coluna `setor` de motoristas e as marcas de rejeição.
 
-A coluna Descrição (e qualquer outra coluna não mapeada) não é modificada. O formato numérico da data é copiado da primeira célula de data já preenchida. A exportação ignora linhas inválidas e evita duplicatas usando data, placa, quilometragem e responsável.
+O setor do cadastro do responsável prevalece sobre o setor submetido quando existir um valor cadastrado. Na ausência dele, é mantido o setor do formulário. Valores vazios ou `"."` não substituem setores válidos; a inicialização preenche setores antigos vazios quando encontra um mapeamento confiável.
 
-## Testes e validação local
+## Importação e exportação Excel
+
+### Importação da relação
+
+Se `EXCEL_RELACAO` estiver configurado, a primeira aba do arquivo é importada antes da carga. A linha de cabeçalho deve conter `Placa`, `Responsável` e `Setor`; `Modelo` é opcional. O cadastro atualiza setores por responsável e modelos por placa. Se o arquivo não existir ou faltar algum cabeçalho obrigatório, a execução falha com erro explícito.
+
+### Exportação para a planilha de controle
+
+`--exportar-excel` requer um `EXCEL_DESTINO` existente. O programa usa a primeira aba, procura o cabeçalho nas primeiras 20 linhas e exige as colunas Data, Placa, Modelo, Responsável, Setor, KM (ou KM Atual) e Cidade (ou Cidades). Os cabeçalhos são identificados sem distinção entre maiúsculas/minúsculas ou acentos; Responsável é reconhecido quando o cabeçalho contém `respons`. Registros inválidos não são exportados.
+
+Os novos valores são escritos nas colunas correspondentes, sem alterar colunas não mapeadas, como Descrição. O formato numérico da data é copiado da primeira célula de data já preenchida; se não houver uma, é usado `mm-dd-yy`. A exportação evita duplicatas pela combinação de data, placa, KM e responsável. O banco é confirmado antes de a planilha ser guardada, portanto uma falha na exportação não desfaz a carga já concluída no SQLite.
+
+## Logs, backups e testes
+
+- Logs são gravados em `logs/etl.log` e também enviados ao console. O arquivo gira ao atingir 1 MB e mantém até cinco arquivos anteriores.
+- Antes da carga normal é criado um backup diário do banco em `backups/`. Conservam-se os 14 backups mais recentes.
+- O `--dry-run` não cria backups nem modifica o banco.
+
+Para executar os testes e verificar a sintaxe:
 
 ```powershell
 py -m pytest -q
 py -m compileall -q src tests
 ```
 
-Os testes cobrem normalização e validação dos registros, intervalos e fallbacks
-da extração, retries da API, referência de KM no banco, transação da marca
-d'água, reprocessamento de rejeições, preenchimento de setor, carga dos
-setores/modelos, exportação Excel e o comportamento sem gravação do `--dry-run`.
+Os testes cobrem extração e retries, leitura incremental, transformação e validações, referências de KM, transações e marca d'água, importação da relação, migração e view do banco, exportação Excel e comportamento do `--dry-run`.
 
-## 📁 Estrutura do projeto
+## Estrutura do projeto
 
 ```text
-main.py                         Launcher para Windows/Python
+main.py                         Launcher para execução na raiz
 src/frota_etl/
   __main__.py                   Entrada para `python -m frota_etl`
-  main.py                       CLI, orquestração e exportação Excel
-  settings.py                   Variáveis de ambiente e nomes de colunas
-  extract.py                    Extração do Google Sheets com retry
-  transform.py                  Normalização e validação pura
+  main.py                       CLI, orquestração, logging e exportação Excel
+  settings.py                   Configuração do ambiente e cabeçalhos de origem
+  extract.py                    Leitura do Google Sheets, incremental e retries
+  transform.py                  Normalização e validação das respostas
   database.py                   Schema SQLite, relação Excel e backups
-  load.py                       Carga transacional e idempotente
+  load.py                       Persistência transacional e idempotente
 tests/
-  test_transform.py             Testes de transformação
-  test_database.py              Testes do banco, relação e carga
-  test_export.py                Testes da exportação Excel
-  test_main.py                  Testes de orquestração e dry-run
+  test_database.py              Schema, cadastros, view e carga
+  test_export.py                Exportação para Excel
+  test_extract.py               Extração e retries
+  test_incremental.py           Marca d'água, KM e reprocessamento
+  test_main.py                  Orquestração e modo de simulação
+  test_transform.py             Normalização e validação
 ```
