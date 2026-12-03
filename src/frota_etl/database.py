@@ -154,9 +154,13 @@ def buscar_referencias_km(
         if id_veiculo is None:
             continue
         linha = conexao.execute(
-            """SELECT km, data_hora FROM registros
-            WHERE id_veiculo = ? AND data_hora <= ?
-            ORDER BY data_hora DESC, id_registro DESC
+            """SELECT r.km, r.data_hora FROM registros AS r
+            WHERE r.id_veiculo = ? AND r.data_hora <= ?
+            AND NOT EXISTS (
+                SELECT 1 FROM registros_rejeitados AS rejeitado
+                WHERE rejeitado.id_origem = r.id_origem
+            )
+            ORDER BY r.data_hora DESC, r.id_registro DESC
             LIMIT 1""",
             (id_veiculo, primeiras_datas[placa]),
         ).fetchone()

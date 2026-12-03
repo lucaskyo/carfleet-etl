@@ -116,6 +116,40 @@ def test_reference_query_uses_date_before_record_id():
     assert referencias == {"ABC1D23": (200, "2026-01-02 10:00:00")}
 
 
+def test_reference_ignores_accepted_record_with_rejected_id():
+    conexao = sqlite3.connect(":memory:")
+    inicializar(conexao)
+    conexao.execute(
+        "INSERT INTO veiculos (id_veiculo, placa, modelo) VALUES (1, ?, ?)",
+        ("ABC1D23", "HB20"),
+    )
+    conexao.execute(
+        "INSERT INTO motoristas (id_motorista, nome, nome_chave) VALUES (1, ?, ?)",
+        ("Pessoa Teste", "pessoa teste"),
+    )
+    conexao.executemany(
+        """INSERT INTO registros
+        (id_origem, id_veiculo, id_motorista, km, data_hora)
+        VALUES (?, 1, 1, ?, ?)""",
+        [
+            ("accepted-18000", 18000, "2026-11-26 10:58:13"),
+            ("rejected-25000", 25000, "2026-11-26 10:58:44"),
+        ],
+    )
+    conexao.execute(
+        """INSERT INTO registros_rejeitados
+        (id_origem, modelo, km, motivo)
+        VALUES (?, 'HB20', '25000', 'salto suspeito de km')""",
+        ("rejected-25000",),
+    )
+
+    referencias = buscar_referencias_km(
+        conexao, [_registro("2026-12-03 10:44:31", 19000)]
+    )
+
+    assert referencias == {"ABC1D23": (18000, "2026-11-26 10:58:13")}
+
+
 def test_watermark_insert_and_update():
     conexao = sqlite3.connect(":memory:")
     inicializar(conexao)

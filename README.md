@@ -2,8 +2,10 @@
 
 ![Python](https://img.shields.io/badge/python-%233670A0.svg?style=for-the-badge&logo=python&logoColor=ffdd54)
 ![Pandas](https://img.shields.io/badge/Pandas-%23150458.svg?style=for-the-badge&logo=pandas&logoColor=white)
-![Pytest](https://img.shields.io/badge/pytest-%23ffffff.svg?style=for-the-badge&logo=pytest&logoColor=2f9fe3)
 ![SQLite](https://img.shields.io/badge/sqlite-%2307405e.svg?style=for-the-badge&logo=sqlite&logoColor=white)
+![Pytest](https://img.shields.io/badge/pytest-%23ffffff.svg?style=for-the-badge&logo=pytest&logoColor=2f9fe3)
+![GitHub Actions](https://img.shields.io/badge/github%20actions-%232671E5.svg?style=for-the-badge&logo=githubactions&logoColor=white)
+
 
 Pipeline ETL em Python para coletar respostas de um Google Forms armazenadas no Google Sheets, validar e normalizar os dados, persistir os registros em SQLite e, opcionalmente, acrescentá-los a uma planilha Excel de controle da frota.
 
@@ -152,6 +154,8 @@ seja anterior ou igual à primeira resposta nova daquela placa. As respostas
 novas são então verificadas em ordem crescente de data/hora: o KM não pode ser
 menor que a referência nem exceder `LIMITE_SALTO_KM`. Um registro rejeitado não
 altera a referência; um registro aprovado passa a ser a próxima referência.
+Se um mesmo `id_origem` existir nas tabelas de aceitos e rejeitados (por
+exemplo, dados legados inconsistentes), ele é ignorado como referência.
 Sem histórico, o primeiro KM novo estabelece a referência sem comparação.
 
 O log informa o modo, o intervalo de linhas consultado, o total atual de linhas
