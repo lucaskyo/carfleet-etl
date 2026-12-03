@@ -3,6 +3,8 @@
 import logging
 import sqlite3
 from collections import Counter
+
+from .database import gravar_marca_dagua
 from .transform import RegistroTransformado, chave_nome
 
 
@@ -10,6 +12,7 @@ def carregar(
     conexao: sqlite3.Connection,
     registros: list[RegistroTransformado],
     auto_cadastrar_veiculo: bool,
+    marca_dagua: tuple[str, int, str] | None = None,
 ) -> dict[str, object]:
     """Carrega tudo em uma transação para evitar cargas parciais."""
     resumo: dict[str, object] = {
@@ -103,6 +106,12 @@ def carregar(
                  item.data_hora, item.cidade, item.setor),
             )
             resumo["inseridos" if cursor.rowcount else "ignorados"] += 1
+            conexao.execute(
+                "DELETE FROM registros_rejeitados WHERE id_origem = ?",
+                (item.id_origem,),
+            )
+        if marca_dagua is not None:
+            gravar_marca_dagua(conexao, *marca_dagua)
         conexao.commit()
         return resumo
     except Exception:

@@ -160,17 +160,32 @@ def transformar_linha(linha: dict[str, Any], colunas: dict[str, str]) -> Registr
     return resultado
 
 
-def validar_consistencia(registros: list[RegistroTransformado], limite_salto_km: int) -> None:
-    """Marca saltos e regressões usando a sequência por veículo."""
+def validar_consistencia(
+    registros: list[RegistroTransformado],
+    limite_salto_km: int,
+    referencias: dict[str, tuple[int, str]] | None = None,
+) -> None:
+    """Valida registros novos contra a última quilometragem conhecida."""
+    referencias = referencias or {}
     grupos: dict[str, list[RegistroTransformado]] = {}
     for registro in registros:
         if registro.valido:
             grupos.setdefault(registro.placa, []).append(registro)
-    for grupo in grupos.values():
-        grupo.sort(key=lambda item: item.data_hora or "")
-        for anterior, atual in zip(grupo, grupo[1:]):
-            diferenca = (atual.km or 0) - (anterior.km or 0)
+    for placa, grupo in grupos.items():
+        grupo.sort(key=lambda item: (item.data_hora or "", item.id_origem))
+        referencia = referencias.get(placa)
+        for registro in grupo:
+            if registro.km is None:
+                continue
+            if referencia is None:
+                referencia = (registro.km, registro.data_hora or "")
+                continue
+            diferenca = registro.km - referencia[0]
             if diferenca < 0:
-                atual.motivo = "quilometragem menor que o registro anterior"
+                registro.motivo = (
+                    "km menor que o anterior (verifique também o registro anterior)"
+                )
             elif diferenca > limite_salto_km:
-                atual.motivo = "salto suspeito de quilometragem"
+                registro.motivo = "salto suspeito de km"
+            else:
+                referencia = (registro.km, registro.data_hora or "")

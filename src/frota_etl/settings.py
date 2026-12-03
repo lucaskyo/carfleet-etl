@@ -37,6 +37,7 @@ class Config:
     auto_cadastrar_veiculo: bool
     excel_relacao: str
     excel_destino: str
+    margem_linhas: int
 
 
 def ler_config() -> Config:
@@ -49,4 +50,5 @@ def ler_config() -> Config:
         auto_cadastrar_veiculo=_bool_env("AUTO_CADASTRAR_VEICULO", True),
         excel_relacao=os.getenv("EXCEL_RELACAO", ""),
         excel_destino=os.getenv("EXCEL_DESTINO", ""),
+        margem_linhas=int(os.getenv("MARGEM_LINHAS", "50")),
     )

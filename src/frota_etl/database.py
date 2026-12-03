@@ -6,7 +6,12 @@ import unicodedata
 from datetime import datetime
 from pathlib import Path
 
-from .transform import chave_nome, normalizar_placa
+from .transform import (
+    RegistroTransformado,
+    chave_nome,
+    normalizar_placa,
+    transformar_linha,
+)
 
 def chave_texto(valor: object) -> str:
     texto = unicodedata.normalize("NFKD", str(valor or "").strip().lower())
@@ -50,6 +55,12 @@ CREATE TABLE IF NOT EXISTS registros_rejeitados (
     motivo TEXT NOT NULL,
     registrado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
+CREATE TABLE IF NOT EXISTS controle_carga (
+    chave TEXT PRIMARY KEY,
+    ultima_linha INTEGER NOT NULL,
+    ultimo_carimbo TEXT NOT NULL,
+    atualizado_em TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
 DROP VIEW IF EXISTS vw_registros_km;
 DROP VIEW IF EXISTS vw_registros;
 CREATE VIEW vw_registros AS
@@ -84,6 +95,135 @@ def inicializar(conexao: sqlite3.Connection) -> None:
     if "setor" not in colunas_motoristas:
         conexao.execute("ALTER TABLE motoristas ADD COLUMN setor TEXT")
     conexao.commit()
+
+
+def ler_marca_dagua(conexao: sqlite3.Connection, chave: str) -> tuple[int, str] | None:
+    """Retorna a última linha e o carimbo associados à planilha."""
+    linha = conexao.execute(
+        "SELECT ultima_linha, ultimo_carimbo FROM controle_carga WHERE chave = ?",
+        (chave,),
+    ).fetchone()
+    return (linha[0], linha[1]) if linha else None
+
+
+def gravar_marca_dagua(
+    conexao: sqlite3.Connection,
+    chave: str,
+    ultima_linha: int,
+    ultimo_carimbo: str,
+) -> None:
+    """Grava a marca d'água sem confirmar a transação do chamador."""
+    conexao.execute(
+        """INSERT INTO controle_carga (chave, ultima_linha, ultimo_carimbo)
+        VALUES (?, ?, ?)
+        ON CONFLICT(chave) DO UPDATE SET
+            ultima_linha = excluded.ultima_linha,
+            ultimo_carimbo = excluded.ultimo_carimbo,
+            atualizado_em = datetime('now', 'localtime')""",
+        (chave, ultima_linha, ultimo_carimbo),
+    )
+
+
+def buscar_referencias_km(
+    conexao: sqlite3.Connection,
+    registros: list[RegistroTransformado],
+) -> dict[str, tuple[int, str]]:
+    """Busca o registro mais recente anterior ao primeiro registro novo."""
+    primeiras_datas: dict[str, str] = {}
+    for registro in registros:
+        if not registro.valido or not registro.data_hora:
+            continue
+        data_anterior = primeiras_datas.get(registro.placa)
+        if data_anterior is None or registro.data_hora < data_anterior:
+            primeiras_datas[registro.placa] = registro.data_hora
+
+    veiculos: dict[str, int] = {}
+    placas = sorted(primeiras_datas)
+    for inicio in range(0, len(placas), 900):
+        lote = placas[inicio:inicio + 900]
+        placeholders = ",".join("?" for _ in lote)
+        linhas = conexao.execute(
+            f"SELECT id_veiculo, placa FROM veiculos WHERE placa IN ({placeholders})",
+            lote,
+        )
+        veiculos.update({placa: id_veiculo for id_veiculo, placa in linhas})
+
+    referencias = {}
+    for placa in placas:
+        id_veiculo = veiculos.get(placa)
+        if id_veiculo is None:
+            continue
+        linha = conexao.execute(
+            """SELECT km, data_hora FROM registros
+            WHERE id_veiculo = ? AND data_hora <= ?
+            ORDER BY data_hora DESC, id_registro DESC
+            LIMIT 1""",
+            (id_veiculo, primeiras_datas[placa]),
+        ).fetchone()
+        if linha:
+            referencias[placa] = (linha[0], linha[1])
+    return referencias
+
+
+def buscar_ids_existentes(
+    conexao: sqlite3.Connection,
+    ids_origem: set[str],
+    incluir_rejeitados: bool = False,
+) -> set[str]:
+    """Localiza IDs já aceitos ou, opcionalmente, já rejeitados."""
+    existentes = set()
+    tabelas = ["registros"]
+    if incluir_rejeitados:
+        tabelas.append("registros_rejeitados")
+    valores = sorted(ids_origem)
+    for inicio in range(0, len(valores), 900):
+        lote = valores[inicio:inicio + 900]
+        if not lote:
+            continue
+        placeholders = ",".join("?" for _ in lote)
+        for tabela in tabelas:
+            linhas = conexao.execute(
+                f"SELECT id_origem FROM {tabela} WHERE id_origem IN ({placeholders})",
+                lote,
+            )
+            existentes.update(linha[0] for linha in linhas)
+    return existentes
+
+
+def ler_registros_rejeitados(
+    conexao: sqlite3.Connection, colunas: dict[str, str]
+) -> list[RegistroTransformado]:
+    """Reconstrói rejeições para nova validação em uma carga completa."""
+    linhas = conexao.execute(
+        """SELECT id_origem, data_hora_original, placa, responsavel, setor,
+        cidade, km, modelo FROM registros_rejeitados"""
+    ).fetchall()
+    registros = []
+    for (
+        id_origem, timestamp, placa, responsavel, setor, cidade, km, modelo
+    ) in linhas:
+        valores = {
+            "timestamp": timestamp,
+            "responsavel": responsavel,
+            "setor": setor,
+            "cidade": cidade,
+            "km": km,
+            "modelo": modelo,
+            "placa": placa,
+        }
+        resposta = {
+            colunas[campo]: valor
+            for campo, valor in valores.items()
+            if campo in colunas
+        }
+        if "carro" in colunas and "placa" not in colunas:
+            resposta[colunas["carro"]] = " ".join(
+                valor for valor in (modelo or "", placa or "") if valor
+            )
+        registro = transformar_linha(resposta, colunas)
+        registro.id_origem = id_origem
+        registros.append(registro)
+    return registros
 
 
 def importar_relacao_excel(conexao: sqlite3.Connection, caminho: str) -> dict[str, int]:
