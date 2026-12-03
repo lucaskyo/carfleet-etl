@@ -11,24 +11,24 @@ def test_export_appends_once_with_existing_date_format_and_ignores_description(t
     workbook = Workbook()
     sheet = workbook.active
     sheet.append(["Data", "Placa", "Modelo", "Responsável", "Setor", "KM Atual", "Cidades", "Descrição"])
-    sheet.append([datetime(2026, 11, 18), "ABC1234", "Uno", "Ana", "Operações", 100, "Sorocaba", "manter"])
+    sheet.append([datetime(2026, 11, 18), "ABC1D23", "Modelo Teste", "Pessoa Exemplo", "Setor Teste", 100, "Cidade Teste", "manter"])
     sheet["A2"].number_format = "dd/mm/yyyy"
     workbook.save(arquivo)
     registro = RegistroTransformado(
-        id_origem="19/11/2026 10:00:00|TLH4H18",
+        id_origem="19/11/2026 10:00:00|DEF2G34",
         data_hora_original="19/11/2026 10:00:00",
-        placa_original="TLH4H18",
-        responsavel_original="Paulo",
-        setor_original="Engenharia",
-        cidade_original="Itapetininga",
+        placa_original="DEF2G34",
+        responsavel_original="Pessoa Teste",
+        setor_original="Setor Teste",
+        cidade_original="Cidade Teste",
         km_original="123",
-        modelo_original="Polo",
+        modelo_original="Modelo Teste",
         data_hora="2026-11-19 10:00:00",
-        placa="TLH4H18",
-        responsavel="Paulo",
-        setor="Engenharia",
-        cidade="Itapetininga",
-        modelo="Polo",
+        placa="DEF2G34",
+        responsavel="Pessoa Teste",
+        setor="Setor Teste",
+        cidade="Cidade Teste",
+        modelo="Modelo Teste",
         km=123,
     )
 
@@ -39,7 +39,7 @@ def test_export_appends_once_with_existing_date_format_and_ignores_description(t
     assert atualizado["A3"].value == datetime(2026, 11, 19, 10, 0)
     assert atualizado["A3"].number_format == "dd/mm/yyyy"
     assert [atualizado.cell(3, coluna).value for coluna in range(2, 8)] == [
-        "TLH4H18", "Polo", "Paulo", "Engenharia", 123, "Itapetininga"
+        "DEF2G34", "Modelo Teste", "Pessoa Teste", "Setor Teste", 123, "Cidade Teste"
     ]
     assert atualizado["H3"].value is None
     assert atualizado["A4"].value is None

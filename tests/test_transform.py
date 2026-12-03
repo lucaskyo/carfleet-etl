@@ -16,8 +16,8 @@ from frota_etl.transform import (
 
 
 def test_normaliza_nome_com_preposicoes():
-    assert normalizar_nome("  maria   DA silva e souza ") == "Maria da Silva e Souza"
-    assert chave_nome("João da Silva") == "joao da silva"
+    assert normalizar_nome("  pessoa   DA silva e souza ") == "Pessoa da Silva e Souza"
+    assert chave_nome("Pessoa de Exemplo") == "pessoa de exemplo"
 
 
 @pytest.mark.parametrize("placa", ["ABC1234", "ABC1D23", "abc-1d23", "ABC 1234"])
@@ -47,8 +47,8 @@ def test_id_origem():
 
 
 def test_separa_modelo_e_placa_do_carro():
-    assert separar_veiculo("Polo TLH-4H18") == ("Polo", "TLH4H18")
-    assert separar_veiculo("Onix TLH4H18") == ("Onix", "TLH4H18")
+    assert separar_veiculo("Modelo Teste ABC-1D23") == ("Modelo Teste", "ABC1D23")
+    assert separar_veiculo("Modelo Teste ABC1D23") == ("Modelo Teste", "ABC1D23")
 
 
 def test_transforma_coluna_carro_sem_campos_separados():
@@ -65,15 +65,15 @@ def test_transforma_coluna_carro_sem_campos_separados():
     registro = transformar_linha(
         {
             "Carimbo de data/hora": "16/11/2026 12:04:36",
-            "Nome do responsável": "paulo",
+            "Nome do responsável": "pessoa teste",
             "Setor": "",
-            "Cidade": "itapetininga",
+            "Cidade": "cidade teste",
             "Quilometragem": "123",
-            "Carro": "Polo TLH-4H18",
+            "Carro": "Modelo Teste ABC-1D23",
         },
         colunas,
     )
     assert registro.valido
-    assert registro.placa == "TLH4H18"
-    assert registro.modelo == "Polo"
-    assert registro.responsavel == "Paulo"
+    assert registro.placa == "ABC1D23"
+    assert registro.modelo == "Modelo Teste"
+    assert registro.responsavel == "Pessoa Teste"

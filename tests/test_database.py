@@ -42,10 +42,10 @@ def test_initialization_migrates_legacy_views_without_losing_data():
             id_veiculo INTEGER NOT NULL, id_motorista INTEGER NOT NULL,
             km INTEGER NOT NULL, data_hora TEXT NOT NULL, cidade TEXT, setor TEXT
         );
-        INSERT INTO veiculos VALUES (1, 'ABC1234', 'Uno', 1);
-        INSERT INTO motoristas VALUES (1, 'Ana', 'ana');
+        INSERT INTO veiculos VALUES (1, 'ABC1D23', 'Modelo Teste', 1);
+        INSERT INTO motoristas VALUES (1, 'Pessoa Teste', 'pessoa teste');
         INSERT INTO registros VALUES
-            (1, 'timestamp|ABC1234', 1, 1, 100, '2026-11-18 10:00:00', 'Sorocaba', 'Operações');
+            (1, 'timestamp|ABC1D23', 1, 1, 100, '2026-11-18 10:00:00', 'Cidade Teste', 'Setor Teste');
         CREATE VIEW vw_registros_km AS
             SELECT km, km AS km_desde_anterior, km AS km_ate_proximo FROM registros;
         CREATE VIEW vw_registros AS
@@ -77,7 +77,7 @@ def test_imports_responsible_sector_and_vehicle_model(tmp_path):
     workbook = Workbook()
     sheet = workbook.active
     sheet.append(["Placa", "Modelo", "Responsável", "Setor"])
-    sheet.append(["TLH-4H18", "Polo", "Paulo", "Engenharia"])
+    sheet.append(["ABC1D23", "Modelo Teste", "Pessoa Teste", "Setor Teste"])
     workbook.save(arquivo)
     conexao = sqlite3.connect(":memory:")
     inicializar(conexao)
@@ -86,17 +86,17 @@ def test_imports_responsible_sector_and_vehicle_model(tmp_path):
     registro = transformar_linha(
         {
             "Carimbo de data/hora": "19/11/2026 10:00:00",
-            "Responsável": "Paulo",
-            "Cidade": "Itapetininga",
+            "Responsável": "Pessoa Teste",
+            "Cidade": "Cidade Teste",
             "Quilometragem": "123",
-            "Carro": "TLH4H18",
+            "Carro": "ABC1D23",
         },
         COLUNAS,
     )
     carregar(conexao, [registro], auto_cadastrar_veiculo=True)
 
     assert resumo == {"motoristas": 1, "veiculos": 1}
-    assert registro.setor == "Engenharia"
-    assert registro.modelo == "Polo"
-    assert conexao.execute("SELECT modelo FROM veiculos").fetchone() == ("Polo",)
+    assert registro.setor == "Setor Teste"
+    assert registro.modelo == "Modelo Teste"
+    assert conexao.execute("SELECT modelo FROM veiculos").fetchone() == ("Modelo Teste",)
 
