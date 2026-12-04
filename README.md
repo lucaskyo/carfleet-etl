@@ -6,7 +6,7 @@
 ![Pytest](https://img.shields.io/badge/pytest-%23ffffff.svg?style=for-the-badge&logo=pytest&logoColor=2f9fe3)
 ![GitHub Actions](https://img.shields.io/badge/github%20actions-%232671E5.svg?style=for-the-badge&logo=githubactions&logoColor=white)
 
-Aplicação Python que lê respostas de um Google Sheets (preenchido por um Google Forms), normaliza e valida os dados de uso dos veículos, grava registros aceitos e rejeitados em SQLite e, se solicitado, acrescenta os registros aceitos a uma planilha Excel de controle.
+Aplicação Python que lê respostas de um Google Sheets, normaliza e valida os dados de uso dos veículos, grava registros aceitos e rejeitados em SQLite e, se solicitado, acrescenta os registros aceitos a uma planilha Excel de controle. O código acessa diretamente o Sheets; a origem dos dados e uma eventual integração com Google Forms são externas a este repositório.
 
 ## Como funciona
 
@@ -16,7 +16,7 @@ Uma execução normal segue estas etapas:
 2. Autentica no Google Sheets com uma conta de serviço, abre a planilha configurada e lê a aba selecionada.
 3. Na leitura incremental, compara a planilha com a marca d'água gravada no banco e consulta apenas o intervalo necessário, com uma margem configurável.
 4. Normaliza cada resposta e verifica campos obrigatórios, data, placa, quilometragem e consistência do KM por veículo.
-5. Em execução normal, inicializa ou migra o banco, cria o backup por execução, importa a relação Excel configurada e carrega aceitos, rejeitados e marca d'água.
+5. Em execução normal, inicializa ou migra o banco, cria o backup diário se ainda não existir, importa a relação Excel configurada e carrega aceitos, rejeitados e marca d'água.
 6. Com `--exportar-excel`, acrescenta também os registros válidos à planilha de controle.
 
 O modo `--dry-run` executa a leitura e as validações sem criar ou alterar o banco, importar a relação Excel, criar backups ou exportar. Se já existir um banco configurado, abre-o apenas para leitura para consultar a marca d'água, os IDs já processados e as referências de KM. O modo ainda grava logs.
@@ -123,7 +123,7 @@ Registros, rejeições e nova marca d'água são gravados em uma única transaç
 - O KM deve ser um inteiro não negativo. Pontos são removidos como separadores de milhar (`12.345` resulta em `12345`); valores decimais não são suportados.
 - Responsável, setor e cidade têm espaços normalizados; nomes e cidades recebem capitalização padronizada.
 - Para cada veículo, as respostas novas são avaliadas em ordem de data/hora. A referência inicial é o registro aceito mais recente no banco até a primeira resposta nova. O primeiro KM sem histórico estabelece a referência. KM inferior à referência ou aumento acima de `LIMITE_SALTO_KM` é rejeitado. Rejeições não avançam a referência; aceitos passam a ser a próxima. Ao carregar uma resposta retroativa, os registros posteriores do veículo são recalculados; rejeições anteriores por inconsistência de KM podem voltar a aceitos, mas rejeições por outros motivos não mudam.
-- O identificador idempotente (`id_origem`) é um hash determinístico da resposta completa; bancos existentes continuam reconhecendo linhas já processadas com o identificador anterior.
+- O identificador idempotente (`id_origem`) é um hash determinístico dos campos mapeados da resposta; bancos existentes continuam reconhecendo linhas já processadas com o identificador anterior.
 
 Respostas rejeitadas são mantidas em `registros_rejeitados` com os valores recebidos (após normalização de espaços) e o motivo. No modo completo, rejeições guardadas que passem a ser válidas são inseridas como aceitos e removidas da tabela de rejeições. `--completo` é, portanto, a opção para reavaliar rejeições; a execução incremental não as reconsidera.
 
